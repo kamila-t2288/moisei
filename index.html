@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f5f7ef" />
+  <title>moisei — маршруты и путешествия</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="route-planner.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <canvas class="ambient-lines" id="ambientLines" aria-hidden="true"></canvas>
+    <main class="main">
+      <header class="topbar">
+        <a class="brand top-brand" href="#" data-page="overview" aria-label="moisei — на главную"><span class="brand-mark">m</span><span>moisei<span class="brand-dot">.</span></span></a>
+        <nav class="split-nav" aria-label="Основная навигация" id="splitNav">
+          <button class="split-link active" data-page="overview">Главная</button>
+          <button class="split-link" data-page="routes">Маршруты</button>
+          <button class="split-link" data-page="analytics">Аналитика</button>
+          <button class="split-link" data-page="assistant">AI Planer</button>
+        </nav>
+        <div class="top-actions">
+          <span class="demo-pill"><i></i> ДЕМО-ДАННЫЕ</span>
+        </div>
+      </header>
+      <button class="lamp-switch" id="lampSwitch" type="button" aria-label="Переключить тему" title="Потяните за шнурок, чтобы сменить тему">
+        <svg viewBox="0 0 64 78" aria-hidden="true">
+          <path class="lamp-wire" d="M32 0V8" />
+          <path class="lamp-shade" d="M20 8H44L51 22Q53 27 47 28H17Q11 27 13 22Z" />
+          <path class="lamp-rim" d="M14 27H50" />
+          <path class="lamp-glow" d="M20 29Q22 40 32 43Q42 40 44 29Z" />
+          <path class="lamp-cord" id="lampCord" d="M32 28V60" />
+          <circle class="lamp-bead" id="lampBead" cx="32" cy="64" r="4.2" />
+          <path class="lamp-highlight" d="M21 14H42" />
+        </svg>
+      </button>
+      <div class="account-dock" id="accountDock">
+        <button class="account-trigger" id="accountTrigger" aria-label="Открыть меню аккаунта" aria-expanded="false" aria-haspopup="dialog"><span class="avatar">AM</span><span class="account-presence"></span></button>
+        <div class="account-menu" id="accountPopover" hidden>
+          <div class="account-menu-header"><span class="account-avatar-large">AM<i class="account-presence-large"></i></span><div class="account-identity"><strong>Алекс Морган</strong><small>alex.morgan@egos.demo</small><span class="account-location" id="accountLocation">Кокшетау · Казахстан</span><span class="account-plan">DEMO · Управляющий</span></div><button class="account-close" id="accountClose" aria-label="Закрыть меню">×</button></div>
+          <div class="account-menu-body">
+            <div class="account-setting-row"><span>Статус</span><div class="status-options" role="group" aria-label="Статус"><button class="status-choice active" data-status="online" title="В сети"><i></i></button><button class="status-choice" data-status="away" title="Отошёл"><i></i></button><button class="status-choice" data-status="busy" title="Не беспокоить"><i></i></button></div></div>
+            <div class="account-setting-row"><span>Тема оформления</span><div class="theme-options" role="group" aria-label="Тема"><button class="theme-choice active" data-account-theme="light" aria-label="Светлая тема">☼</button><button class="theme-choice" data-account-theme="dark" aria-label="Тёмная тема">☾</button><button class="theme-choice" data-account-theme="system" aria-label="Системная тема">▣</button></div></div>
+            <div class="account-menu-separator"></div>
+            <button class="account-menu-item" id="authMenuButton" hidden><span class="menu-item-icon">↪</span><span>Войти или создать аккаунт</span></button>
+            <button class="account-menu-item" id="editProfileButton"><span class="menu-item-icon">♙</span><span>Мой профиль</span><span class="menu-item-arrow">↗</span></button>
+            <button class="account-menu-item" data-account-action="settings"><span class="menu-item-icon">⚙</span><span>Настройки</span><span class="menu-item-shortcut">⌘ ,</span></button>
+            <button class="account-menu-item" data-account-action="plan"><span class="menu-item-icon">◇</span><span>Тариф и возможности</span><span class="menu-item-arrow">↗</span></button>
+            <button class="account-menu-item" id="switchAccountButton"><span class="menu-item-icon">⇄</span><span>Сменить аккаунт</span><span class="menu-item-arrow">›</span></button>
+            <div class="account-switch-list" id="accountSwitchList" hidden><button class="switch-back" id="switchBack">← Назад</button><button class="switch-account-option active" data-switch-id="personal"><span>AM</span><span><b>Алекс Морган</b><small>alex.morgan@egos.demo</small></span><i>✓</i></button><button class="switch-account-option" data-switch-id="farm"><span>FS</span><span><b>Fieldwork Studio</b><small>team@fieldwork.demo</small></span><i>✓</i></button><button class="switch-account-option" data-switch-id="lab"><span>EL</span><span><b>EGOS Research</b><small>lab@egos.demo</small></span><i>✓</i></button></div>
+            <div class="account-menu-separator"></div>
+            <button class="account-menu-item account-add" data-account-action="add"><span class="menu-item-icon">＋</span><span>Добавить аккаунт</span></button>
+            <button class="account-menu-item account-signout" id="signOutButton"><span class="menu-item-icon">↪</span><span>Выйти из аккаунта</span><small>удерживайте</small><i class="signout-progress"></i></button>
+          </div>
+          <div class="account-menu-footer" id="accountMenuFooter">MOISEI ACCOUNT <span>ДЕМО-РЕЖИМ</span></div>
+        </div>
+      </div>
+      <dialog class="profile-dialog" id="profileDialog" aria-labelledby="profileDialogTitle">
+        <form id="profileForm">
+          <div class="profile-dialog-heading"><div><span class="chart-eyebrow">ДАННЫЕ АККАУНТА</span><h2 id="profileDialogTitle">Мой профиль</h2></div><button class="account-close" id="profileClose" type="button" aria-label="Закрыть окно">×</button></div>
+          <div class="profile-fields">
+            <label>Имя<input id="profileName" name="name" autocomplete="name" maxlength="60" required></label>
+            <label>Электронная почта<input id="profileEmail" name="email" type="email" autocomplete="email" maxlength="120" required></label>
+            <label>Страна<select id="profileCountry" name="country" autocomplete="country-name" required></select></label>
+            <div class="city-field"><label for="profileCity">Город</label><input id="profileCity" name="city" autocomplete="address-level2" maxlength="100" placeholder="Сначала выберите страну" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="citySuggestions" required disabled><div class="city-suggestions" id="citySuggestions" role="listbox" hidden></div><small class="city-search-status" id="citySearchStatus">Сначала выберите страну.</small></div>
+          </div>
+          <p class="profile-error" id="profileError" role="alert" hidden></p>
+          <div class="profile-dialog-actions"><button class="profile-cancel" id="profileCancel" type="button">Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
+        </form>
+      </dialog>
+      <dialog class="profile-dialog auth-dialog" id="authDialog" aria-labelledby="authDialogTitle">
+        <form id="authForm">
+          <div class="profile-dialog-heading"><div><span class="chart-eyebrow">MOISEI ACCOUNT</span><h2 id="authDialogTitle">Вход</h2></div><button class="account-close" id="authClose" type="button" aria-label="Закрыть окно">×</button></div>
+          <p class="auth-intro" id="authIntro">Войдите, чтобы синхронизировать профиль с Supabase.</p>
+          <section class="interest-survey" id="interestSurvey" aria-label="Мини-тест интересов" hidden>
+            <div class="interest-survey-heading"><strong>Что вам интересно?</strong><span id="interestProgress" aria-live="polite"></span></div>
+            <p class="interest-instructions">Свайпните вправо, если тема нравится, или влево, чтобы пропустить. Можно также нажать кнопки.</p>
+            <div class="interest-card" id="interestCard" tabindex="0" aria-label="Карточка интереса. Используйте стрелки влево или вправо.">
+              <img id="interestImage" alt="">
+              <div class="interest-card-shade"></div>
+              <div class="interest-card-copy"><span id="interestTopic"></span><strong id="interestTitle"></strong></div>
+            </div>
+            <div class="interest-actions" id="interestActions">
+              <button class="interest-skip" id="interestSkip" type="button">← Пропустить</button>
+              <button class="interest-like" id="interestLike" type="button">Нравится →</button>
+            </div>
+            <p class="interest-complete" id="interestComplete" hidden>Спасибо! Ответы помогут подобрать для вас более интересные материалы.</p>
+          </section>
+          <div class="profile-fields auth-fields">
+            <label id="authNameField" hidden>Имя<input id="authName" name="name" autocomplete="name" maxlength="60"></label>
+            <label>Email<input id="authEmail" name="email" type="email" autocomplete="email" maxlength="120" required></label>
+            <label>Пароль<input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+          </div>
+          <section class="signup-location" id="signupLocationFields" aria-label="Местоположение" hidden>
+            <div class="signup-location-heading"><strong>Где вы находитесь?</strong><small>Выберите страну и город или определите их автоматически.</small></div>
+            <div class="signup-location-fields">
+              <label for="signupCountry">Страна<select id="signupCountry" name="signupCountry" autocomplete="country-name"></select></label>
+              <div class="city-field signup-city-field">
+                <label for="signupCity">Город</label>
+                <input id="signupCity" name="signupCity" autocomplete="address-level2" maxlength="100" placeholder="Сначала выберите страну" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="signupCitySuggestions" disabled>
+                <div class="city-suggestions" id="signupCitySuggestions" role="listbox" hidden></div>
+                <small class="city-search-status" id="signupCityStatus" aria-live="polite">Город нужен для рекомендаций и маршрутов.</small>
+              </div>
+            </div>
+            <button class="signup-locate-button" id="signupDetectLocation" type="button">⌖ Определить местоположение</button>
+            <small class="signup-location-privacy">Автоопределение запрашивает разрешение браузера и отправляет координаты в OpenStreetMap для поиска ближайшего города. <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></small>
+          </section>
+          <p class="auth-message" id="authMessage" role="status" aria-live="polite"></p>
+          <div class="profile-dialog-actions auth-actions"><button class="auth-mode-toggle" id="authModeToggle" type="button">Нет аккаунта? Создать</button><button class="primary-button" id="authSubmit" type="submit">Войти</button></div>
+        </form>
+      </dialog>
+
+      <section class="page active-page" id="overview">
+        <div class="hero-banner">
+          <div class="hero-photo-frame">
+            <img class="hero-photo" src="https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&amp;fit=crop&amp;w=1400&amp;q=88" alt="Горная дорога среди зелёных холмов">
+          </div>
+          <div class="hero-copy">
+            <span class="hero-kicker">ПУТЕШЕСТВУЙТЕ ПО-СВОЕМУ</span>
+            <h2>Отдых на <span>120%</span></h2>
+            <p>Открывайте места по интересам и собирайте маршрут в своём темпе.</p>
+            <div class="hero-tags"><span>Новые впечатления</span><span>Ваши интересы</span></div>
+          </div>
+        </div>
+        <div class="welcome-row">
+          <div><div class="eyebrow"><time id="homeDate"></time> <span class="sun-dot">☀</span></div><h1>Доброе утро, <span id="overviewAccountName">Алекс</span> <span class="wave">✳</span></h1><p class="subtitle">Вот что вас ждет сегодня</p></div>
+          <button class="primary-button" data-page="routes" data-add-route>＋ Создать маршрут</button>
+        </div>
+
+        <div class="section-heading"><div><h2>Интересные факты</h2><p>История, музыка и места, которые стоит открыть</p></div></div>
+        <div class="stats-tabs" aria-label="Интересные факты по темам">
+          <div class="stats-tablist" role="tablist" aria-label="Темы">
+            <button class="stats-tab active" id="factTab0" role="tab" aria-controls="factPanel0" aria-selected="true" data-stat="0">История</button>
+            <button class="stats-tab" id="factTab1" role="tab" aria-controls="factPanel1" aria-selected="false" data-stat="1">Музыка</button>
+            <button class="stats-tab" id="factTab2" role="tab" aria-controls="factPanel2" aria-selected="false" data-stat="2">Достопримечательности</button>
+            <button class="stats-tab" id="factTab3" role="tab" aria-controls="factPanel3" aria-selected="false" data-stat="3">Места</button>
+          </div>
+          <div class="stats-stage" id="statsStage" aria-live="polite">
+            <article class="stat-card stat-panel active" id="factPanel0" role="tabpanel" aria-labelledby="factTab0" data-panel="0">
+              <div class="fact-panel-heading"><span>История и наследие</span><small>3 интересных факта</small></div>
+              <div class="fact-grid">
+                <article class="fact-item"><span>01</span><p>Шёлковый путь был не одной дорогой, а сетью сухопутных и морских маршрутов между Азией и Европой.</p></article>
+                <article class="fact-item"><span>02</span><p>Мавзолей Ходжи Ахмеда Ясави в Туркестане включён в список Всемирного наследия ЮНЕСКО в 2003 году.</p></article>
+                <article class="fact-item"><span>03</span><p>Древний Отрар был крупным городом на пересечении торговых путей Центральной Азии.</p></article>
+              </div>
+            </article>
+            <article class="stat-card stat-panel" id="factPanel1" role="tabpanel" aria-labelledby="factTab1" data-panel="1">
+              <div class="fact-panel-heading"><span>Музыка и культура</span><small>3 интересных факта</small></div>
+              <div class="fact-grid">
+                <article class="fact-item"><span>01</span><p>У домбры две струны, а её звучание стало одним из узнаваемых символов казахской музыкальной традиции.</p></article>
+                <article class="fact-item"><span>02</span><p>Кюй — самостоятельная инструментальная композиция, в которой музыкант может рассказать целую историю без слов.</p></article>
+                <article class="fact-item"><span>03</span><p>«Сарыарқа» — один из самых известных кюев Курмангазы, посвящённый просторам казахской степи.</p></article>
+              </div>
+            </article>
+            <article class="stat-card stat-panel" id="factPanel2" role="tabpanel" aria-labelledby="factTab2" data-panel="2">
+              <div class="fact-panel-heading"><span>Достопримечательности</span><small>3 интересных факта</small></div>
+              <div class="fact-grid">
+                <article class="fact-item"><span>01</span><p>Тамгалы хранит тысячи наскальных изображений; памятник включён в список Всемирного наследия ЮНЕСКО.</p></article>
+                <article class="fact-item"><span>02</span><p>С космодрома Байконур в 1957 году стартовал «Спутник-1» — первый искусственный спутник Земли.</p></article>
+                <article class="fact-item"><span>03</span><p>Мавзолей Ходжи Ахмеда Ясави строили по приказу эмира Тимура в конце XIV века.</p></article>
+              </div>
+            </article>
+            <article class="stat-card stat-panel" id="factPanel3" role="tabpanel" aria-labelledby="factTab3" data-panel="3">
+              <div class="fact-panel-heading"><span>Места Казахстана</span><small>3 интересных факта</small></div>
+              <div class="fact-grid">
+                <article class="fact-item"><span>01</span><p>Система озёр Көлсай состоит из трёх горных озёр, расположенных на разной высоте.</p></article>
+                <article class="fact-item"><span>02</span><p>Каньон Чарын тянется примерно на 154 километра вдоль реки Чарын.</p></article>
+                <article class="fact-item"><span>03</span><p>В национальном парке Бурабай соседствуют озёра, сосновые леса и скальные вершины.</p></article>
+              </div>
+            </article>
+          </div>
+          <div class="stats-hint"><span class="stats-dot active"></span><span class="stats-dot"></span><span class="stats-dot"></span><span class="stats-dot"></span><small>Выберите тему или проведите в сторону</small></div>
+        </div>
+
+        <div class="content-grid">
+          <article class="panel home-route-card">
+            <div class="panel-heading"><div><h3>Куда отправимся?</h3><p>Маршрут под ваши интересы и время</p></div><span class="route-card-icon">⌖</span></div>
+            <p>Выберите темы, длительность и бюджет — планировщик подберёт места и вернёт вас к точке старта.</p>
+            <button class="panel-link" data-page="routes">Спланировать маршрут <span>→</span></button>
+          </article>
+          <article class="panel travel-interest-card">
+            <div class="panel-heading"><div><h3>Что учтёт планировщик</h3><p>Ваши интересы и предпочтения</p></div><span class="route-card-icon">✳</span></div>
+            <p>При регистрации вы отметили темы, которые вам нравятся. Их можно изменить перед построением маршрута.</p>
+            <button class="panel-link" data-page="routes">Настроить темы <span>→</span></button>
+          </article>
+        </div>
+      </section>
+
+      <section class="page" id="routes">
+        <div class="page-heading"><div><div class="eyebrow">ПЛАНИРОВАНИЕ ПУТЕШЕСТВИЯ</div><h1>Создать маршрут</h1><p class="subtitle">Подберём интересные места, рассчитаем время и вернём вас к началу пути.</p></div></div>
+        <div class="route-layout">
+          <form class="panel route-form" id="routeForm">
+            <div class="route-form-heading"><h2>Параметры прогулки</h2><p>Укажите, сколько времени и денег вы готовы потратить.</p></div>
+            <label class="route-origin-label" for="routeOrigin">Точка старта
+              <span class="route-origin-row"><input id="routeOrigin" name="origin" maxlength="160" placeholder="Город или адрес" required><button class="route-location-button" id="routeUseLocation" type="button">Моё местоположение</button></span>
+            </label>
+            <div class="route-settings-grid">
+              <label>Время на весь маршрут, ч
+                <input id="routeDuration" name="durationHours" type="number" min="1" max="16" step="1" value="6" required>
+              </label>
+              <label>Мест для посещения
+                <input id="routePlaceCount" name="placeCount" type="number" min="1" max="8" step="1" value="3" required>
+              </label>
+              <label>Бюджет на маршрут
+                <input id="routeBudget" name="budget" type="number" min="0" max="10000000" step="500" value="10000" required>
+              </label>
+              <label>Валюта
+                <select id="routeCurrency" name="currency"><option value="KZT">₸ Тенге</option><option value="USD">$ Доллар США</option><option value="EUR">€ Евро</option></select>
+              </label>
+              <label>Как передвигаться
+                <select id="routeTravelMode" name="travelMode"><option value="WALK">Пешком</option><option value="DRIVE">На автомобиле</option></select>
+              </label>
+              <label>Время на каждое место, мин
+                <select id="routeVisitDuration" name="visitDuration"><option value="30">30 минут</option><option value="45" selected>45 минут</option><option value="60">1 час</option><option value="90">1,5 часа</option></select>
+              </label>
+            </div>
+            <fieldset class="route-topics">
+              <legend>Что вам интересно?</legend>
+              <div class="route-topic-options">
+                <label><input type="checkbox" name="topic" value="history"><span>История</span></label>
+                <label><input type="checkbox" name="topic" value="music"><span>Музыка</span></label>
+                <label><input type="checkbox" name="topic" value="nature"><span>Природа</span></label>
+                <label><input type="checkbox" name="topic" value="travel"><span>Путешествия</span></label>
+                <label><input type="checkbox" name="topic" value="architecture"><span>Архитектура</span></label>
+                <label><input type="checkbox" name="topic" value="science"><span>Наука</span></label>
+              </div>
+            </fieldset>
+            <p class="route-cost-note">Планировщик предпочитает более дешёвые места и короткие переезды. Google не всегда предоставляет цену билетов, поэтому бюджет посещений может быть приблизительным.</p>
+            <p class="route-error" id="routeError" role="alert" hidden></p>
+            <button class="primary-button route-submit" id="routeSubmit" type="submit">Подобрать маршрут</button>
+          </form>
+          <section class="panel route-results" aria-live="polite" aria-labelledby="routeResultsTitle">
+            <h2 id="routeResultsTitle">Ваш план</h2>
+            <div class="route-empty" id="routeEmpty"><span aria-hidden="true">⌖</span><p>Заполните параметры — мы подберём места и построим круговой маршрут.</p></div>
+            <div class="route-result" id="routeResult" hidden></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="page" id="fields">
+        <div class="page-heading"><div><div class="eyebrow">ВАШИ УГОДЬЯ</div><h1>Мои поля</h1><p class="subtitle" id="fieldDataStatus" role="status" aria-live="polite">Управляйте полями и параметрами посевов.</p></div><button class="primary-button" id="fieldAddButton" type="button">＋ Добавить поле</button></div>
+        <div class="field-toolbar"><div class="search-box">⌕ <input id="fieldSearch" placeholder="Поиск полей..." /></div><button class="filter-chip field-filter active" type="button" data-field-filter="all">Все поля</button><button class="filter-chip field-filter" type="button" data-field-filter="season">Сезон <span id="fieldCurrentSeason"></span></button><span class="results-count" id="fieldResultsCount">0 полей · 0 га</span></div>
+        <div class="field-rail-head"><div><span class="rail-kicker">ВАШИ УЧАСТКИ</span><h2>Поля хозяйства</h2><p>Сезон определяется автоматически по дате добавления поля.</p></div><div class="rail-controls" id="fieldRailControls"><span id="fieldRailCount">00 / 00</span><button type="button" id="fieldPrev" aria-label="Предыдущее поле">‹</button><button type="button" id="fieldNext" aria-label="Следующее поле">›</button></div></div>
+        <div class="field-rail" id="fieldRail" tabindex="0" aria-label="Список полей хозяйства"></div>
+        <div class="field-empty" id="fieldEmpty" hidden></div>
+      </section>
+
+      <dialog class="profile-dialog field-dialog" id="fieldDialog" aria-labelledby="fieldDialogTitle">
+        <form id="fieldForm">
+          <input id="fieldId" name="id" type="hidden">
+          <div class="profile-dialog-heading"><div><span class="chart-eyebrow">ПАРАМЕТРЫ УЧАСТКА</span><h2 id="fieldDialogTitle">Новое поле</h2></div><button class="account-close" id="fieldClose" type="button" aria-label="Закрыть окно">×</button></div>
+          <div class="profile-fields field-editor-fields">
+            <label>Название поля<input id="fieldName" name="name" maxlength="100" required placeholder="Например, Северное поле"></label>
+            <label>Площадь, га<input id="fieldArea" name="areaHa" type="number" min="0.01" max="1000000" step="0.01" required></label>
+            <label>Что посажено<select id="fieldCrop" name="crop" required></select></label>
+            <label>Фактическая дата посева<input id="fieldSowingDate" name="sowingDate" type="date"></label>
+            <label>План уборки с<input id="fieldHarvestStart" name="harvestStart" type="month"></label>
+            <label>План уборки по<input id="fieldHarvestEnd" name="harvestEnd" type="month"></label>
+            <label>Местоположение / ориентир<input id="fieldLocation" name="location" maxlength="160" required placeholder="Например, село и направление от него"></label>
+            <div class="city-field field-weather-location"><label for="fieldWeatherLocation">Ближайший населённый пункт для погоды</label><input id="fieldWeatherLocation" name="weatherLocation" maxlength="100" placeholder="Введите название города или села" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fieldWeatherSuggestions"><div class="city-suggestions" id="fieldWeatherSuggestions" role="listbox" hidden></div><small class="city-search-status" id="fieldWeatherLocationStatus">Выберите подсказку, чтобы сохранить координаты для прогноза.</small></div>
+            <label>Техника на поле, шт.<input id="fieldEquipment" name="equipmentCount" type="number" min="0" max="100000" step="1" placeholder="Можно заполнить позже"></label>
+            <label>Расход топлива, л/га<input id="fieldFuel" name="fuelPerHa" type="number" min="0" max="100000" step="0.1" placeholder="Можно заполнить позже"></label>
+            <label>Средняя урожайность, т/га<input id="fieldYield" name="yieldTPerHa" type="number" min="0" max="100000" step="0.01" placeholder="Можно заполнить позже"></label>
+            <label>Цена за 1 тонну, ₸<input id="fieldPrice" name="pricePerTonKzt" type="number" min="0" max="1000000000" step="1" required></label>
+            <label>Расходники, ₸/га<input id="fieldSuppliesCost" name="suppliesCostPerHa" type="number" min="0" max="1000000000" step="1" placeholder="Укажите 0, если затрат нет"></label>
+          </div>
+          <small class="field-price-note" id="fieldPriceNote">Демо-ориентир, не актуальная рыночная котировка.</small>
+          <p class="field-season-preview" id="fieldRevenuePreview">Заполните площадь и урожайность, чтобы увидеть ориентировочную выручку.</p>
+          <p class="field-season-preview" id="fieldSeasonPreview"></p>
+          <p class="field-form-error profile-error" id="fieldFormError" role="alert" hidden></p>
+          <div class="profile-dialog-actions"><button class="profile-cancel" id="fieldCancel" type="button">Отмена</button><button class="primary-button" id="fieldSaveButton" type="submit">Сохранить поле</button></div>
+        </form>
+      </dialog>
+
+      <section class="page" id="weather">
+        <div class="page-heading"><div><div class="eyebrow">ПОГОДНЫЕ УСЛОВИЯ</div><h1>Погода</h1><p class="subtitle">Текущая погода, влажность и прогноз для выбранного города.</p></div><div class="location-pill" id="weatherLocationPill">⌖ Кокшетау, Казахстан</div></div>
+        <div class="weather-hero panel"><div><span class="eyebrow" id="weatherPageDate">ПОГОДА СЕГОДНЯ</span><div class="big-temp"><span id="weatherPageTemperature">—</span>°<small>C</small></div><h2 id="weatherPageDescription">Загружаем погоду…</h2><p id="weatherPageSummary">Текущие условия и прогноз для выбранного города.</p><p class="weather-status" id="weatherStatusPage" role="status">Open-Meteo · загружаем данные</p></div><div class="big-weather-icon" id="weatherPageIcon">☀<span id="weatherPageIconCloud">☁</span></div><div class="weather-side"><div><small>Ощущается как</small><strong><span id="weatherPageFeelsLike">—</span>°</strong></div><div><small>Ветер</small><strong><span id="weatherPageWind">—</span> км/ч</strong></div><div><small>Влажность</small><strong><span id="weatherPageHumidity">—</span>%</strong></div></div></div>
+        <div class="section-heading"><div><h2>Прогноз на 5 дней</h2><p>Актуальные данные Open-Meteo</p></div></div>
+        <div class="forecast-grid"><div><small id="forecastDay0">—</small><span id="forecastIcon0">—</span><strong id="forecastHigh0">—</strong><em id="forecastLow0">—</em><small class="forecast-rain" id="forecastRain0">—</small></div><div><small id="forecastDay1">—</small><span id="forecastIcon1">—</span><strong id="forecastHigh1">—</strong><em id="forecastLow1">—</em><small class="forecast-rain" id="forecastRain1">—</small></div><div><small id="forecastDay2">—</small><span id="forecastIcon2">—</span><strong id="forecastHigh2">—</strong><em id="forecastLow2">—</em><small class="forecast-rain" id="forecastRain2">—</small></div><div><small id="forecastDay3">—</small><span id="forecastIcon3">—</span><strong id="forecastHigh3">—</strong><em id="forecastLow3">—</em><small class="forecast-rain" id="forecastRain3">—</small></div><div><small id="forecastDay4">—</small><span id="forecastIcon4">—</span><strong id="forecastHigh4">—</strong><em id="forecastLow4">—</em><small class="forecast-rain" id="forecastRain4">—</small></div></div>
+      </section>
+
+      <section class="page analytics-page" id="analytics">
+        <div class="page-heading analytics-heading"><div><div class="eyebrow">ДАННЫЕ · ТРЕНДЫ · РЕШЕНИЯ</div><h1>Аналитика</h1><p class="subtitle">Климатические данные для локации профиля и сводка хозяйства.</p></div><div class="analytics-heading-actions"><span class="data-updated" role="status"><i></i><span id="analyticsDataUpdated">Open-Meteo · загружаем данные</span></span><button class="export-button" id="exportAnalytics">↓ Экспорт отчёта</button></div></div>
+        <article class="panel climate-analytics-card">
+          <div class="climate-analytics-head"><div><span class="chart-eyebrow">ПОГОДНЫЙ АРХИВ · OPEN-METEO</span><h2>Климатические условия</h2><p>Последние 30 доступных дней для выбранного города.</p></div><span class="climate-location-pill" id="analyticsLocation">Кокшетау, Казахстан</span></div>
+          <p class="climate-status" id="analyticsClimateStatus" role="status">Загружаем исторические погодные данные…</p>
+          <div class="climate-metrics">
+            <div><small>Средняя температура</small><strong><span id="climateAverageTemp">—</span><small>°C</small></strong></div>
+            <div><small>Осадки за период</small><strong><span id="climatePrecipTotal">—</span><small>мм</small></strong></div>
+            <div><small>Дней с осадками</small><strong><span id="climateWetDays">—</span><small>дней</small></strong></div>
+          </div>
+          <div class="climate-chart-grid">
+            <section class="climate-chart-block"><div class="climate-chart-heading"><h3>Температура по дням</h3><span>min / max · °C</span></div><svg class="climate-chart-svg" id="climateTemperatureChart" viewBox="0 0 900 250" role="img" aria-label="Минимальная и максимальная температура за выбранный период"></svg><div class="climate-chart-legend"><span><i class="climate-legend-max"></i>Максимальная</span><span><i class="climate-legend-min"></i>Минимальная</span></div></section>
+            <section class="climate-chart-block"><div class="climate-chart-heading"><h3>Осадки по дням</h3><span>мм</span></div><svg class="climate-chart-svg" id="climatePrecipitationChart" viewBox="0 0 900 250" role="img" aria-label="Количество осадков по дням за выбранный период"></svg><div class="climate-chart-legend"><span><i class="climate-legend-rain"></i>Осадки</span></div></section>
+          </div>
+          <small class="climate-data-range" id="climateDataRange">Архив Open-Meteo обновляется с задержкой; даты будут указаны после загрузки.</small>
+        </article>
+        <div class="analytics-demo-note"><strong>Примечание к аналитике</strong><span>Погодный архив, площади, расходники и финансовые показатели рассчитываются по сохранённым данным. График урожайности, расход воды и выводы EGOS пока демонстрационные.</span></div>
+        <div class="analytics-kpis">
+          <article class="analytics-kpi"><div class="kpi-label">Ожидаемый объём урожая <span class="kpi-symbol">↗</span></div><div class="kpi-number"><span id="analyticsExpectedHarvest">—</span> <small>т</small></div><div class="kpi-bottom"><span id="analyticsHarvestNote">Нет данных об урожайности</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Средняя урожайность <span class="kpi-symbol">▥</span></div><div class="kpi-number"><span id="analyticsAverageYield">—</span> <small>т/га</small></div><div class="kpi-bottom"><span id="analyticsYieldNote">Нет данных об урожайности</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Поля с урожайностью <span class="kpi-symbol">✳</span></div><div class="kpi-number"><span id="analyticsYieldFieldCount">0</span> <small>полей</small></div><div class="kpi-bottom"><span id="analyticsYieldFieldNote">из 0 сохранённых</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Площадь хозяйства <span class="kpi-symbol">⌖</span></div><div class="kpi-number"><span id="analyticsArea">0</span> <small>га</small></div><div class="kpi-bottom"><span id="analyticsFieldCount">0 полей</span><span id="analyticsCropCount">0 культур</span></div></article>
+        </div>
+        <div class="analytics-main-grid">
+          <article class="panel analytics-chart-card harvest-chart-card">
+            <div class="chart-card-head"><div><span class="chart-eyebrow">ПРОИЗВОДИТЕЛЬНОСТЬ</span><h3>Динамика урожайности</h3><p>Фактическая и прогнозируемая урожайность, т/га</p></div><div class="chart-head-right"><span class="chart-status"><i></i> В пределах плана</span><div class="period-switch" role="group" aria-label="Период графика"><button class="period-btn" data-period="30">30 дн.</button><button class="period-btn" data-period="90">90 дн.</button><button class="period-btn active" data-period="season">Сезон</button></div></div></div>
+            <div class="chart-summary"><strong><span id="analyticsChartAverageYield">—</span> <small>т/га</small></strong><small>Средняя по сохранённым полям</small></div>
+            <div class="area-chart-wrap" data-chart="yield"><div class="chart-y-labels"><span>6,0</span><span>4,5</span><span>3,0</span><span>1,5</span><span>0</span></div><div class="area-chart-plot"><div class="area-grid"><i></i><i></i><i></i><i></i><i></i></div><svg class="area-svg" id="yieldChart" viewBox="0 0 760 250" preserveAspectRatio="none" role="img" aria-label="График урожайности по месяцам"></svg><div class="area-tooltip" id="yieldTooltip" hidden></div><div class="chart-x-labels" id="yieldLabels"><span>АПР</span><span>МАЙ</span><span>ИЮН</span><span>ИЮЛ</span><span>АВГ</span><span>СЕН</span></div></div></div>
+            <div class="chart-legend-row"><span><i class="legend-dot actual"></i> Фактическая</span><span><i class="legend-dot forecast"></i> Прогноз</span><small>Данные демонстрационные</small></div>
+          </article>
+          <article class="panel crop-health-card finance-chart-card">
+            <div class="chart-card-head"><div><span class="chart-eyebrow">ЭКОНОМИКА ПОЛЕЙ</span><h3>Расходы и чистая прибыль</h3><p>Расходники и прогноз по сохранённым полям</p></div></div>
+            <div class="finance-summary">
+              <div><small>Расходы на расходники</small><strong id="analyticsSupplyExpenses">—</strong></div>
+              <div><small>Чистая прибыль*</small><strong id="analyticsNetProfit">—</strong></div>
+            </div>
+            <div class="finance-chart" id="financeChart" role="list" aria-label="Расходы и чистая прибыль по полям"></div>
+            <div class="chart-legend-row finance-legend"><span><i class="legend-dot expense"></i>Расходы</span><span><i class="legend-dot profit"></i>Чистая прибыль</span><span><i class="legend-dot loss"></i>Убыток</span></div>
+            <small class="finance-note" id="financeNote">Укажите урожайность и расходники в карточках полей для расчёта прибыли.</small>
+          </article>
+        </div>
+        <div class="analytics-bottom-grid">
+          <article class="panel resource-card"><div class="chart-card-head"><div><span class="chart-eyebrow">ЭФФЕКТИВНОСТЬ РЕСУРСОВ</span><h3>Расход воды</h3><p>Использование воды по месяцам</p></div><span class="resource-unit">м³</span></div><div class="resource-total"><strong>18 420</strong><span class="kpi-positive">↓ 8,4%</span><small>к предыдущему периоду</small></div><div class="resource-bars"><div><i style="height:42%"></i><span>АПР</span></div><div><i style="height:55%"></i><span>МАЙ</span></div><div><i style="height:72%"></i><span>ИЮН</span></div><div><i style="height:64%"></i><span>ИЮЛ</span></div><div><i style="height:84%"></i><span>АВГ</span></div><div><i style="height:58%"></i><span>СЕН</span></div></div></article>
+          <article class="panel crop-mix-card"><div class="chart-card-head"><div><span class="chart-eyebrow">СТРУКТУРА ПОСЕВОВ</span><h3>Площади по культурам</h3><p>Распределение сохранённых полей</p></div></div><div class="crop-mix-content"><div class="crop-donut" id="cropMixDonut"><div><strong id="cropMixTotal">0</strong><small>гектара</small></div></div><div class="crop-legend" id="cropMixLegend"></div></div></article>
+          <article class="panel insight-card"><div class="insight-top"><span class="insight-icon">✳</span><span class="chart-eyebrow">ВЫВОДЫ EGOS</span></div><h3>Сезон развивается<br><em>положительно.</em></h3><p>Текущая динамика урожайности на 5,1% выше прошлого сезона. Сохраните график мониторинга влажности, чтобы поддерживать стабильный рост.</p><button class="insight-link" data-page="assistant">Обсудить с AI Planer <span>→</span></button></article>
+        </div>
+      </section>
+
+      <section class="page" id="assistant">
+        <div class="page-heading"><div><div class="eyebrow">ВАШ ЦИФРОВОЙ АГРОНОМ</div><h1>AI Planer <span class="ai-spark">✳</span></h1><p class="subtitle">Вопросы по вашим полям и ответы на общие темы.</p></div><span class="coming-soon" id="assistantStatus" role="status">OpenAI · настройте ключ</span></div>
+        <div class="assistant-layout"><div class="assistant-intro"><div class="assistant-orb">✳</div><span class="eyebrow">ИНТЕЛЛЕКТ EGOS</span><h2>Хороший урожай<br>начинается с <em>верных решений.</em></h2><p>Помощник получает данные сохранённых полей вашего аккаунта и может отвечать на другие вопросы. Сведения о полях доступны только после входа в аккаунт.</p><div class="assistant-tags"><span>Анализ полей</span><span>Расходы и урожайность</span><span>Общие вопросы</span></div></div><div class="chat-preview panel"><div class="chat-head"><div class="bot-avatar">✳</div><div><strong>Помощник EGOS</strong><small id="assistantConnection"><i></i>OpenAI через защищённый сервер</small></div><span class="dots">···</span></div><div class="chat-body" id="assistantMessages" aria-live="polite" aria-label="Сообщения помощника"><div class="date-divider">СЕГОДНЯ</div><div class="message bot-message">Здравствуйте! 🌱<br><br>Я — помощник EGOS. Могу отвечать по вашим полям, урожайности и расходникам, а также на общие вопросы.</div><div class="suggestion-title" id="assistantSuggestionTitle">ПОПРОБУЙТЕ СПРОСИТЬ</div><button class="suggestion" type="button" data-prompt="Как обстоят дела на моих полях?">Как обстоят дела на моих полях? <span>↗</span></button><button class="suggestion" type="button" data-prompt="Какие расходы на расходники указаны по моим полям?">Какие расходы на расходники указаны по моим полям? <span>↗</span></button><button class="suggestion" type="button" data-prompt="Объясни, как повысить плодородие почвы.">Объясни, как повысить плодородие почвы. <span>↗</span></button></div><form class="chat-input" id="assistantForm"><span aria-hidden="true">✳</span><input id="assistantInput" name="message" maxlength="2000" autocomplete="off" placeholder="Напишите вопрос о полях или другую тему…" aria-label="Ваш вопрос" required><button id="assistantSend" type="submit" aria-label="Отправить вопрос">↑</button></form></div></div>
+      </section>
+      <footer class="footer"><span>© 2025 moisei · Путешествуйте с интересом.</span><span>ПЛАНИРОВАНИЕ МАРШРУТОВ <b>✳</b></span></footer>
+    </main>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

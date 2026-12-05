@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="route-planner.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
 </head>
 <body>
   <div class="app-shell">
@@ -66,7 +67,7 @@
             <label>Имя<input id="profileName" name="name" autocomplete="name" maxlength="60" required></label>
             <label>Электронная почта<input id="profileEmail" name="email" type="email" autocomplete="email" maxlength="120" required></label>
             <label>Страна<select id="profileCountry" name="country" autocomplete="country-name" required></select></label>
-            <div class="city-field"><label for="profileCity">Город</label><input id="profileCity" name="city" autocomplete="address-level2" maxlength="100" placeholder="Сначала выберите страну" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="citySuggestions" required disabled><div class="city-suggestions" id="citySuggestions" role="listbox" hidden></div><small class="city-search-status" id="citySearchStatus">Сначала выберите страну.</small></div>
+            <div class="city-field"><label for="profileCity">Город</label><input id="profileCity" name="city" autocomplete="address-level2" maxlength="100" placeholder="Сначала выберите страну" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="citySuggestions" required disabled><div class="city-suggestions" id="citySuggestions" role="listbox" hidden></div><small class="city-search-status" id="citySearchStatus">Сначала выберите страну.</small><button class="profile-location-button" id="profileUseLocation" type="button">⌖ Определить город по GPS</button></div>
           </div>
           <p class="profile-error" id="profileError" role="alert" hidden></p>
           <div class="profile-dialog-actions"><button class="profile-cancel" id="profileCancel" type="button">Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
@@ -191,6 +192,22 @@
       </section>
 
       <section class="page" id="routes">
+        <section class="guest-plan panel" id="guestPlan" aria-labelledby="guestPlanTitle">
+          <div class="guest-plan-heading">
+            <div><div class="eyebrow">ПЛАН ГОСТЯ</div><h2 id="guestPlanTitle">Соберите короткий маршрут</h2><p>Выберите площадки — время перехода между соседними остановками составит 5 минут.</p></div>
+            <label class="guest-limit-label" for="guestTimeLimit">Лимит, мин
+              <input id="guestTimeLimit" type="number" min="1" step="1" inputmode="numeric" value="50" aria-describedby="guestLimitHint">
+            </label>
+          </div>
+          <p class="guest-plan-hint" id="guestLimitHint">До первой площадки и после последней переход не учитывается.</p>
+          <div class="guest-place-cards" id="guestPlaceCards">
+            <label class="guest-place-card is-selected"><input type="checkbox" value="hall" checked><span class="guest-place-card-content"><strong>Зал домбры</strong><small>Визит: 20 минут</small></span><span class="guest-place-check" aria-hidden="true">✓</span></label>
+            <label class="guest-place-card is-selected"><input type="checkbox" value="workshop" checked><span class="guest-place-card-content"><strong>Мастерская</strong><small>Визит: 5 минут</small></span><span class="guest-place-check" aria-hidden="true">✓</span></label>
+            <label class="guest-place-card is-selected"><input type="checkbox" value="gallery" checked><span class="guest-place-card-content"><strong>Фотогалерея</strong><small>Визит: 15 минут</small></span><span class="guest-place-check" aria-hidden="true">✓</span></label>
+          </div>
+          <div class="guest-plan-result" id="guestPlanResult" role="status" aria-live="polite"></div>
+          <div class="guest-plan-recommendation" id="guestPlanRecommendation" hidden></div>
+        </section>
         <div class="page-heading"><div><div class="eyebrow">ПЛАНИРОВАНИЕ ПУТЕШЕСТВИЯ</div><h1>Создать маршрут</h1><p class="subtitle">Подберём интересные места, рассчитаем время и вернём вас к началу пути.</p></div></div>
         <div class="route-layout">
           <form class="panel route-form" id="routeForm">
@@ -199,8 +216,8 @@
               <span class="route-origin-row"><input id="routeOrigin" name="origin" maxlength="160" placeholder="Город или адрес" required><button class="route-location-button" id="routeUseLocation" type="button">Моё местоположение</button></span>
             </label>
             <div class="route-settings-grid">
-              <label>Время на весь маршрут, ч
-                <input id="routeDuration" name="durationHours" type="number" min="1" max="16" step="1" value="6" required>
+              <label>Время на весь маршрут, мин
+                <input id="routeDuration" name="durationMinutes" type="number" min="30" max="960" step="15" value="360" required>
               </label>
               <label>Мест для посещения
                 <input id="routePlaceCount" name="placeCount" type="number" min="1" max="8" step="1" value="3" required>
@@ -214,9 +231,9 @@
               <label>Как передвигаться
                 <select id="routeTravelMode" name="travelMode"><option value="WALK">Пешком</option><option value="DRIVE">На автомобиле</option></select>
               </label>
-              <label>Время на каждое место, мин
-                <select id="routeVisitDuration" name="visitDuration"><option value="30">30 минут</option><option value="45" selected>45 минут</option><option value="60">1 час</option><option value="90">1,5 часа</option></select>
-              </label>
+              <fieldset class="route-duration-list" id="routeDurationList">
+                <legend>Время на каждое место, мин</legend>
+              </fieldset>
             </div>
             <fieldset class="route-topics">
               <legend>Что вам интересно?</legend>
@@ -261,7 +278,7 @@
             <label>План уборки с<input id="fieldHarvestStart" name="harvestStart" type="month"></label>
             <label>План уборки по<input id="fieldHarvestEnd" name="harvestEnd" type="month"></label>
             <label>Местоположение / ориентир<input id="fieldLocation" name="location" maxlength="160" required placeholder="Например, село и направление от него"></label>
-            <div class="city-field field-weather-location"><label for="fieldWeatherLocation">Ближайший населённый пункт для погоды</label><input id="fieldWeatherLocation" name="weatherLocation" maxlength="100" placeholder="Введите название города или села" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fieldWeatherSuggestions"><div class="city-suggestions" id="fieldWeatherSuggestions" role="listbox" hidden></div><small class="city-search-status" id="fieldWeatherLocationStatus">Выберите подсказку, чтобы сохранить координаты для прогноза.</small></div>
+            <div class="city-field field-weather-location"><label for="fieldWeatherLocation">Ближайший населённый пункт для погоды</label><input id="fieldWeatherLocation" name="weatherLocation" maxlength="100" placeholder="Введите название города или села" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fieldWeatherSuggestions"><div class="city-suggestions" id="fieldWeatherSuggestions" role="listbox" hidden></div><small class="city-search-status" id="fieldWeatherLocationStatus">Выберите подсказку или определите местоположение автоматически.</small><button class="field-location-button" id="fieldUseLocation" type="button">⌖ Определить место поля по GPS</button></div>
             <label>Техника на поле, шт.<input id="fieldEquipment" name="equipmentCount" type="number" min="0" max="100000" step="1" placeholder="Можно заполнить позже"></label>
             <label>Расход топлива, л/га<input id="fieldFuel" name="fuelPerHa" type="number" min="0" max="100000" step="0.1" placeholder="Можно заполнить позже"></label>
             <label>Средняя урожайность, т/га<input id="fieldYield" name="yieldTPerHa" type="number" min="0" max="100000" step="0.01" placeholder="Можно заполнить позже"></label>
@@ -299,46 +316,46 @@
           </div>
           <small class="climate-data-range" id="climateDataRange">Архив Open-Meteo обновляется с задержкой; даты будут указаны после загрузки.</small>
         </article>
-        <div class="analytics-demo-note"><strong>Примечание к аналитике</strong><span>Погодный архив, площади, расходники и финансовые показатели рассчитываются по сохранённым данным. График урожайности, расход воды и выводы EGOS пока демонстрационные.</span></div>
+        <div class="analytics-demo-note"><strong>Примечание к аналитике</strong><span>Погодные данные загружаются с Open-Meteo. Бюджет и история посещений сохраняются по маршрутам пользователя.</span></div>
         <div class="analytics-kpis">
-          <article class="analytics-kpi"><div class="kpi-label">Ожидаемый объём урожая <span class="kpi-symbol">↗</span></div><div class="kpi-number"><span id="analyticsExpectedHarvest">—</span> <small>т</small></div><div class="kpi-bottom"><span id="analyticsHarvestNote">Нет данных об урожайности</span></div></article>
-          <article class="analytics-kpi"><div class="kpi-label">Средняя урожайность <span class="kpi-symbol">▥</span></div><div class="kpi-number"><span id="analyticsAverageYield">—</span> <small>т/га</small></div><div class="kpi-bottom"><span id="analyticsYieldNote">Нет данных об урожайности</span></div></article>
-          <article class="analytics-kpi"><div class="kpi-label">Поля с урожайностью <span class="kpi-symbol">✳</span></div><div class="kpi-number"><span id="analyticsYieldFieldCount">0</span> <small>полей</small></div><div class="kpi-bottom"><span id="analyticsYieldFieldNote">из 0 сохранённых</span></div></article>
-          <article class="analytics-kpi"><div class="kpi-label">Площадь хозяйства <span class="kpi-symbol">⌖</span></div><div class="kpi-number"><span id="analyticsArea">0</span> <small>га</small></div><div class="kpi-bottom"><span id="analyticsFieldCount">0 полей</span><span id="analyticsCropCount">0 культур</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Посещено мест <span class="kpi-symbol">⌖</span></div><div class="kpi-number"><span id="travelVisitedCount">0</span> <small>мест</small></div><div class="kpi-bottom"><span id="travelVisitedNote">История пока пуста</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Построено маршрутов <span class="kpi-symbol">↗</span></div><div class="kpi-number"><span id="travelRouteCount">0</span> <small>маршрутов</small></div><div class="kpi-bottom"><span id="travelRouteNote">Маршруты не сохранялись</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Потрачено на билеты <span class="kpi-symbol">₸</span></div><div class="kpi-number"><span id="travelSpentBudget">—</span></div><div class="kpi-bottom"><span id="travelSpentNote">По посещённым местам</span></div></article>
+          <article class="analytics-kpi"><div class="kpi-label">Пройдено расстояния <span class="kpi-symbol">◷</span></div><div class="kpi-number"><span id="travelDistance">—</span> <small>км</small></div><div class="kpi-bottom"><span id="travelDistanceNote">По сохранённым маршрутам</span></div></article>
         </div>
         <div class="analytics-main-grid">
           <article class="panel analytics-chart-card harvest-chart-card">
-            <div class="chart-card-head"><div><span class="chart-eyebrow">ПРОИЗВОДИТЕЛЬНОСТЬ</span><h3>Динамика урожайности</h3><p>Фактическая и прогнозируемая урожайность, т/га</p></div><div class="chart-head-right"><span class="chart-status"><i></i> В пределах плана</span><div class="period-switch" role="group" aria-label="Период графика"><button class="period-btn" data-period="30">30 дн.</button><button class="period-btn" data-period="90">90 дн.</button><button class="period-btn active" data-period="season">Сезон</button></div></div></div>
-            <div class="chart-summary"><strong><span id="analyticsChartAverageYield">—</span> <small>т/га</small></strong><small>Средняя по сохранённым полям</small></div>
-            <div class="area-chart-wrap" data-chart="yield"><div class="chart-y-labels"><span>6,0</span><span>4,5</span><span>3,0</span><span>1,5</span><span>0</span></div><div class="area-chart-plot"><div class="area-grid"><i></i><i></i><i></i><i></i><i></i></div><svg class="area-svg" id="yieldChart" viewBox="0 0 760 250" preserveAspectRatio="none" role="img" aria-label="График урожайности по месяцам"></svg><div class="area-tooltip" id="yieldTooltip" hidden></div><div class="chart-x-labels" id="yieldLabels"><span>АПР</span><span>МАЙ</span><span>ИЮН</span><span>ИЮЛ</span><span>АВГ</span><span>СЕН</span></div></div></div>
-            <div class="chart-legend-row"><span><i class="legend-dot actual"></i> Фактическая</span><span><i class="legend-dot forecast"></i> Прогноз</span><small>Данные демонстрационные</small></div>
+            <div class="chart-card-head"><div><span class="chart-eyebrow">ПУТЕШЕСТВИЯ</span><h3>Посещения по месяцам</h3><p>Количество отмеченных посещённых мест</p></div><div class="chart-head-right"><span class="chart-status"><i></i> История на устройстве</span><div class="period-switch" role="group" aria-label="Период истории"><button class="period-btn" data-period="7">7 дн.</button><button class="period-btn" data-period="30">30 дн.</button><button class="period-btn active" data-period="all">Все</button></div></div></div>
+            <div class="chart-summary"><strong><span id="travelChartCount">0</span> <small>мест</small></strong><small>В выбранном периоде</small></div>
+            <div class="area-chart-wrap" data-chart="travel"><div class="chart-y-labels"><span id="travelChartMax">6</span><span>4</span><span>2</span><span>0</span></div><div class="area-chart-plot"><div class="area-grid"><i></i><i></i><i></i><i></i></div><svg class="area-svg" id="travelChart" viewBox="0 0 760 250" preserveAspectRatio="none" role="img" aria-label="Посещения по месяцам"></svg><div class="area-tooltip" id="travelTooltip" hidden></div><div class="chart-x-labels" id="travelLabels"><span>Нет данных</span></div></div></div>
+            <div class="chart-legend-row"><span><i class="legend-dot actual"></i> Посещённые места</span><small>Нажмите «Посещено» на маршруте</small></div>
           </article>
           <article class="panel crop-health-card finance-chart-card">
-            <div class="chart-card-head"><div><span class="chart-eyebrow">ЭКОНОМИКА ПОЛЕЙ</span><h3>Расходы и чистая прибыль</h3><p>Расходники и прогноз по сохранённым полям</p></div></div>
+            <div class="chart-card-head"><div><span class="chart-eyebrow">БЮДЖЕТ ПОЕЗДОК</span><h3>План и фактические цены</h3><p>Цена билета или входа по сохранённым посещениям</p></div></div>
             <div class="finance-summary">
-              <div><small>Расходы на расходники</small><strong id="analyticsSupplyExpenses">—</strong></div>
-              <div><small>Чистая прибыль*</small><strong id="analyticsNetProfit">—</strong></div>
+              <div><small>Запланированный бюджет</small><strong id="travelPlannedBudget">—</strong></div>
+              <div><small>Известные расходы</small><strong id="travelKnownSpent">—</strong></div>
             </div>
-            <div class="finance-chart" id="financeChart" role="list" aria-label="Расходы и чистая прибыль по полям"></div>
-            <div class="chart-legend-row finance-legend"><span><i class="legend-dot expense"></i>Расходы</span><span><i class="legend-dot profit"></i>Чистая прибыль</span><span><i class="legend-dot loss"></i>Убыток</span></div>
-            <small class="finance-note" id="financeNote">Укажите урожайность и расходники в карточках полей для расчёта прибыли.</small>
+            <div class="finance-chart" id="travelBudgetChart" role="list" aria-label="Бюджет и расходы путешествий"></div>
+            <small class="finance-note" id="travelBudgetNote">Отмечайте посещённые места для расчёта фактических ориентиров.</small>
           </article>
         </div>
         <div class="analytics-bottom-grid">
-          <article class="panel resource-card"><div class="chart-card-head"><div><span class="chart-eyebrow">ЭФФЕКТИВНОСТЬ РЕСУРСОВ</span><h3>Расход воды</h3><p>Использование воды по месяцам</p></div><span class="resource-unit">м³</span></div><div class="resource-total"><strong>18 420</strong><span class="kpi-positive">↓ 8,4%</span><small>к предыдущему периоду</small></div><div class="resource-bars"><div><i style="height:42%"></i><span>АПР</span></div><div><i style="height:55%"></i><span>МАЙ</span></div><div><i style="height:72%"></i><span>ИЮН</span></div><div><i style="height:64%"></i><span>ИЮЛ</span></div><div><i style="height:84%"></i><span>АВГ</span></div><div><i style="height:58%"></i><span>СЕН</span></div></div></article>
-          <article class="panel crop-mix-card"><div class="chart-card-head"><div><span class="chart-eyebrow">СТРУКТУРА ПОСЕВОВ</span><h3>Площади по культурам</h3><p>Распределение сохранённых полей</p></div></div><div class="crop-mix-content"><div class="crop-donut" id="cropMixDonut"><div><strong id="cropMixTotal">0</strong><small>гектара</small></div></div><div class="crop-legend" id="cropMixLegend"></div></div></article>
-          <article class="panel insight-card"><div class="insight-top"><span class="insight-icon">✳</span><span class="chart-eyebrow">ВЫВОДЫ EGOS</span></div><h3>Сезон развивается<br><em>положительно.</em></h3><p>Текущая динамика урожайности на 5,1% выше прошлого сезона. Сохраните график мониторинга влажности, чтобы поддерживать стабильный рост.</p><button class="insight-link" data-page="assistant">Обсудить с AI Planer <span>→</span></button></article>
+          <article class="panel resource-card"><div class="chart-card-head"><div><span class="chart-eyebrow">ПОГОДА В ПОЕЗДКЕ</span><h3>Погода по дням</h3><p>Данные для выбранного города</p></div><span class="resource-unit" id="travelWeatherUnit">°C</span></div><div class="resource-total"><strong id="travelWeatherTemp">—</strong><small id="travelWeatherDescription">Загружается</small></div><div class="resource-bars" id="travelWeatherBars"><div><i style="height:30%"></i><span>—</span></div><div><i style="height:30%"></i><span>—</span></div><div><i style="height:30%"></i><span>—</span></div><div><i style="height:30%"></i><span>—</span></div><div><i style="height:30%"></i><span>—</span></div></div></article>
+          <article class="panel crop-mix-card"><div class="chart-card-head"><div><span class="chart-eyebrow">ПОПУЛЯРНЫЕ ТЕМЫ</span><h3>Посещённые категории</h3><p>На основе истории маршрутов</p></div></div><div class="crop-mix-content"><div class="crop-donut" id="travelTopicDonut"><div><strong id="travelTopicCount">0</strong><small>мест</small></div></div><div class="crop-legend" id="travelTopicLegend"></div></div></article>
+          <article class="panel insight-card"><div class="insight-top"><span class="insight-icon">✳</span><span class="chart-eyebrow">РЕКОМЕНДАЦИЯ MOISEI</span></div><h3>Планируйте меньше<br><em>и посещайте больше.</em></h3><p id="travelInsightText">После построения маршрута отмечайте места как посещённые. История поможет оценить расходы и любимые категории.</p><button class="insight-link" data-page="routes">Создать маршрут <span>→</span></button></article>
         </div>
       </section>
 
       <section class="page" id="assistant">
-        <div class="page-heading"><div><div class="eyebrow">ВАШ ЦИФРОВОЙ АГРОНОМ</div><h1>AI Planer <span class="ai-spark">✳</span></h1><p class="subtitle">Вопросы по вашим полям и ответы на общие темы.</p></div><span class="coming-soon" id="assistantStatus" role="status">OpenAI · настройте ключ</span></div>
-        <div class="assistant-layout"><div class="assistant-intro"><div class="assistant-orb">✳</div><span class="eyebrow">ИНТЕЛЛЕКТ EGOS</span><h2>Хороший урожай<br>начинается с <em>верных решений.</em></h2><p>Помощник получает данные сохранённых полей вашего аккаунта и может отвечать на другие вопросы. Сведения о полях доступны только после входа в аккаунт.</p><div class="assistant-tags"><span>Анализ полей</span><span>Расходы и урожайность</span><span>Общие вопросы</span></div></div><div class="chat-preview panel"><div class="chat-head"><div class="bot-avatar">✳</div><div><strong>Помощник EGOS</strong><small id="assistantConnection"><i></i>OpenAI через защищённый сервер</small></div><span class="dots">···</span></div><div class="chat-body" id="assistantMessages" aria-live="polite" aria-label="Сообщения помощника"><div class="date-divider">СЕГОДНЯ</div><div class="message bot-message">Здравствуйте! 🌱<br><br>Я — помощник EGOS. Могу отвечать по вашим полям, урожайности и расходникам, а также на общие вопросы.</div><div class="suggestion-title" id="assistantSuggestionTitle">ПОПРОБУЙТЕ СПРОСИТЬ</div><button class="suggestion" type="button" data-prompt="Как обстоят дела на моих полях?">Как обстоят дела на моих полях? <span>↗</span></button><button class="suggestion" type="button" data-prompt="Какие расходы на расходники указаны по моим полям?">Какие расходы на расходники указаны по моим полям? <span>↗</span></button><button class="suggestion" type="button" data-prompt="Объясни, как повысить плодородие почвы.">Объясни, как повысить плодородие почвы. <span>↗</span></button></div><form class="chat-input" id="assistantForm"><span aria-hidden="true">✳</span><input id="assistantInput" name="message" maxlength="2000" autocomplete="off" placeholder="Напишите вопрос о полях или другую тему…" aria-label="Ваш вопрос" required><button id="assistantSend" type="submit" aria-label="Отправить вопрос">↑</button></form></div></div>
+        <div class="page-heading"><div><div class="eyebrow">AI-ПОМОЩНИК ПУТЕШЕСТВИЙ</div><h1>AI Planer <span class="ai-spark">✳</span></h1><p class="subtitle">Ответы на вопросы и умное улучшение вашего маршрута.</p></div><span class="coming-soon" id="assistantStatus" role="status">Gemini · настройте ключ</span></div>
+        <div class="assistant-layout"><div class="assistant-intro"><div class="assistant-orb">✳</div><span class="eyebrow">МОЗГ МАРШРУТА</span><h2>Быстрее. Дешевле.<br><em>Интереснее.</em></h2><p>Помощник видит параметры текущего маршрута и может предложить изменения. Например: сократить время, увеличить бюджет или заменить тему посещений.</p><div class="assistant-tags"><span>Улучшение маршрута</span><span>Время и бюджет</span><span>Советы по поездке</span></div></div><div class="chat-preview panel"><div class="chat-head"><div class="bot-avatar">✳</div><div><strong>Помощник MOISEI</strong><small id="assistantConnection"><i></i>Gemini через защищённый сервер</small></div><span class="dots">···</span></div><div class="chat-body" id="assistantMessages" aria-live="polite" aria-label="Сообщения помощника"><div class="date-divider">СЕГОДНЯ</div><div class="message bot-message">Здравствуйте! 🌍<br><br>Я могу улучшить маршрут, изменить время посещения, бюджет и темы. Опишите, что нужно исправить.</div><div class="suggestion-title" id="assistantSuggestionTitle">ПОПРОБУЙТЕ СПРОСИТЬ</div><button class="suggestion" type="button" data-prompt="Уменьши время маршрута и оставь только самые интересные места.">Уменьшить время маршрута <span>↗</span></button><button class="suggestion" type="button" data-prompt="Сократи бюджет до минимума и перестрой маршрут с бесплатными или дешёвыми местами.">Сделать маршрут дешевле <span>↗</span></button><button class="suggestion" type="button" data-prompt="Добавь больше природы и уменьшить время на каждое место до 30 минут.">Больше природы и меньше на точку <span>↗</span></button></div><form class="chat-input" id="assistantForm"><span aria-hidden="true">✳</span><input id="assistantInput" name="message" maxlength="2000" autocomplete="off" placeholder="Напишите, как изменить маршрут…" aria-label="Ваш вопрос" required><button id="assistantSend" type="submit" aria-label="Отправить вопрос">↑</button></form></div></div>
       </section>
       <footer class="footer"><span>© 2025 moisei · Путешествуйте с интересом.</span><span>ПЛАНИРОВАНИЕ МАРШРУТОВ <b>✳</b></span></footer>
     </main>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="supabase-config.js"></script>
   <script src="app.js"></script>
 </body>

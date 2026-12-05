@@ -9,6 +9,95 @@ const supabaseClient = supabaseConfigReady && window.supabase?.createClient
   ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.anonKey)
   : null;
 
+function geolocationIsAvailable() {
+  return Boolean(navigator.geolocation) && (window.isSecureContext
+    || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname));
+}
+
+function geolocationErrorMessage(error) {
+  const messages = {
+    1:'Разрешите доступ к местоположению в браузере и включите геолокацию в настройках устройства.',
+    2:'Местоположение не определилось. Проверьте GPS, Wi-Fi и системную геолокацию Windows.',
+    3:'Поиск местоположения занял слишком много времени. Проверьте связь и попробуйте ещё раз.'
+  };
+  return messages[error?.code] || 'Не удалось определить местоположение.';
+}
+
+function requestCurrentPosition({highAccuracy = true, timeout = 15_000, maximumAge = 60_000} = {}) {
+  if (!navigator.geolocation) return Promise.reject({code:0});
+  if (!geolocationIsAvailable()) return Promise.reject({code:-1});
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, error => {
+      if (highAccuracy && error.code !== 1 && error.code !== -1) {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy:false,
+          timeout,
+          maximumAge
+        });
+        return;
+      }
+      reject(error);
+    }, {enableHighAccuracy:highAccuracy, timeout, maximumAge});
+  });
+}
+
+async function reverseGeocodeCoordinates(latitude, longitude) {
+  try {
+    const params = new URLSearchParams({
+      lat:String(latitude),
+      lon:String(longitude),
+      format:'jsonv2',
+      addressdetails:'1',
+      'accept-language':'ru'
+    });
+    const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, {
+      headers:{Accept:'application/json'},
+      signal:AbortSignal.timeout(12_000)
+    });
+    if (!response.ok) throw new Error(`OpenStreetMap returned HTTP ${response.status}`);
+    const result = await response.json();
+    const address = result.address || {};
+    const city = address.city || address.town || address.village || address.municipality
+      || address.county || address.hamlet || '';
+    const road = address.road || address.pedestrian || address.path || '';
+    const house = address.house_number || '';
+    const district = address.suburb || address.neighbourhood || '';
+    const state = address.state || address.region || '';
+    const countryCode = typeof address.country_code === 'string' ? address.country_code.toUpperCase() : '';
+    const displayName = typeof result.display_name === 'string' ? result.display_name : '';
+    const cityName = city || displayName.split(',')[0]?.trim() || '';
+    const streetAddress = [road, house].filter(Boolean).join(', ');
+    const addressLabel = [streetAddress, district, cityName, state].filter(Boolean).join(', ')
+      || displayName || `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+    if (cityName) return {city:cityName, countryCode, country:address.country || '', admin1:state, addressLabel};
+  } catch (error) {
+    console.warn('Nominatim reverse geocoding failed, trying fallback.', error);
+  }
+
+  const params = new URLSearchParams({
+    latitude:String(latitude),
+    longitude:String(longitude),
+    localityLanguage:'ru'
+  });
+  const response = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?${params}`, {
+    signal:AbortSignal.timeout(12_000)
+  });
+  if (!response.ok) throw new Error(`Fallback geocoding returned HTTP ${response.status}`);
+  const result = await response.json();
+  const city = result.city || result.locality || result.principalSubdivision || '';
+  const addressLabel = [result.street, result.locality, result.city, result.principalSubdivision]
+    .filter((value, index, values) => value && values.indexOf(value) === index)
+    .join(', ') || `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+  if (!city) throw new Error('Не удалось определить название местоположения.');
+  return {
+    city,
+    countryCode:typeof result.countryCode === 'string' ? result.countryCode.toUpperCase() : '',
+    country:result.countryName || '',
+    admin1:result.principalSubdivision || '',
+    addressLabel
+  };
+}
+
 const navButtons = document.querySelectorAll('[data-page]');
 const pages = document.querySelectorAll('.page');
 const crumb = document.getElementById('crumb');
@@ -350,43 +439,27 @@ signupCityInput.addEventListener('keydown', event => {
 });
 
 signupDetectLocation.addEventListener('click', () => {
-  if (!navigator.geolocation) {
-    signupCityStatus.textContent = 'Браузер не поддерживает определение местоположения.';
+  if (!geolocationIsAvailable()) {
+    signupCityStatus.textContent = window.isSecureContext
+      ? 'Браузер не поддерживает определение местоположения.'
+      : 'GPS доступен только через HTTPS или localhost. Откройте сайт через https:// или Live Server на localhost.';
     return;
   }
   signupDetectLocation.disabled = true;
   signupCityStatus.textContent = 'Запрашиваем разрешение на местоположение…';
-  navigator.geolocation.getCurrentPosition(async position => {
+  requestCurrentPosition({highAccuracy:false, timeout:15_000}).then(async position => {
     try {
-      const lastRequest = Number(localStorage.getItem('moisei-nominatim-last-request') || 0);
-      if (Date.now() - lastRequest < 1000) {
-        throw new Error('Подождите секунду перед повторным определением местоположения.');
-      }
-      localStorage.setItem('moisei-nominatim-last-request', String(Date.now()));
-      const params = new URLSearchParams({
-        lat:String(position.coords.latitude),
-        lon:String(position.coords.longitude),
-        format:'jsonv2',
-        addressdetails:'1',
-        'accept-language':'ru'
-      });
-      const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, {
-        headers:{Accept:'application/json'},
-        signal:AbortSignal.timeout(12_000)
-      });
-      if (!response.ok) throw new Error(`OpenStreetMap returned HTTP ${response.status}`);
-      const result = await response.json();
-      const address = result.address || {};
-      const city = address.city || address.town || address.village || address.municipality || address.county;
-      const countryCode = typeof address.country_code === 'string' ? address.country_code.toUpperCase() : '';
+      const located = await reverseGeocodeCoordinates(position.coords.latitude, position.coords.longitude);
+      const city = located.city;
+      const countryCode = located.countryCode;
       if (!city || !countryCode) throw new Error('Не удалось определить город или страну по координатам.');
       ensureCountryOption(signupCountry, countryCode);
       signupCountry.value = countryCode;
       signupSelectedLocation = {
         name:city,
-        country:address.country || countryName(countryCode),
+        country:located.country || countryName(countryCode),
         countryCode,
-        admin1:address.state || address.region || '',
+        admin1:located.admin1,
         latitude:position.coords.latitude,
         longitude:position.coords.longitude,
         timezone:'auto'
@@ -400,15 +473,14 @@ signupDetectLocation.addEventListener('click', () => {
     } finally {
       signupDetectLocation.disabled = false;
     }
-  }, error => {
-    const messages = {
-      1:'Разрешите доступ к местоположению или выберите город вручную.',
-      2:'Не удалось определить устройство. Выберите город вручную.',
-      3:'Определение заняло слишком много времени. Попробуйте ещё раз.'
-    };
-    signupCityStatus.textContent = messages[error.code] || 'Не удалось определить местоположение. Выберите город вручную.';
+  }).catch(error => {
+    if (error.code === -1) {
+      signupCityStatus.textContent = 'GPS доступен только через HTTPS или localhost.';
+    } else {
+      signupCityStatus.textContent = `${geolocationErrorMessage(error)} Выберите город вручную.`;
+    }
     signupDetectLocation.disabled = false;
-  }, {enableHighAccuracy:false, timeout:12_000, maximumAge:60_000});
+  });
 });
 
 let interestIndex = 0;
@@ -876,6 +948,106 @@ profileCity.addEventListener('keydown', event => {
   }
 });
 
+async function persistProfileLocation(location) {
+  if (supabaseClient && supabaseUser) {
+    const updatedProfile = {
+      id:supabaseUser.id,
+      full_name:document.getElementById('profileName').value.trim()
+        || supabaseProfile?.full_name
+        || supabaseUser.user_metadata?.full_name
+        || '',
+      city:location.name,
+      place:location.admin1 || '',
+      country:location.country || countryName(location.countryCode),
+      country_code:location.countryCode,
+      latitude:location.latitude,
+      longitude:location.longitude,
+      timezone:location.timezone || 'auto',
+      updated_at:new Date().toISOString()
+    };
+    const {data, error} = await supabaseClient
+      .from('profiles')
+      .upsert(updatedProfile, {onConflict:'id'})
+      .select('full_name, city, place, country, country_code, latitude, longitude, timezone')
+      .single();
+    if (error) throw error;
+    supabaseProfile = data;
+    await supabaseClient.auth.updateUser({
+      data:{
+        city:data.city,
+        place:data.place,
+        country:data.country,
+        country_code:data.country_code,
+        latitude:data.latitude,
+        longitude:data.longitude,
+        timezone:data.timezone
+      }
+    });
+  } else {
+    const updated = {
+      ...demoAccounts[activeDemoAccount],
+      city:location.name,
+      place:location.admin1 || '',
+      country:location.country || countryName(location.countryCode),
+      countryCode:location.countryCode,
+      latitude:location.latitude,
+      longitude:location.longitude,
+      timezone:location.timezone || 'auto'
+    };
+    const profilesToSave = {...savedDemoProfiles, [activeDemoAccount]:updated};
+    localStorage.setItem('egos-demo-profiles', JSON.stringify(profilesToSave));
+    Object.assign(savedDemoProfiles, {[activeDemoAccount]:updated});
+    demoAccounts[activeDemoAccount] = updated;
+  }
+  renderSupabaseProfile();
+  loadLocationData(location);
+  renderTodayFieldActivities();
+}
+
+document.getElementById('profileUseLocation')?.addEventListener('click', () => {
+  const button = document.getElementById('profileUseLocation');
+  if (!geolocationIsAvailable()) {
+    citySearchStatus.textContent = window.isSecureContext
+      ? 'Браузер не поддерживает определение местоположения.'
+      : 'GPS доступен только через HTTPS или localhost.';
+    return;
+  }
+  button.disabled = true;
+  citySearchStatus.textContent = 'Запрашиваем GPS и определяем город…';
+  requestCurrentPosition({highAccuracy:true, timeout:15_000}).then(async position => {
+    try {
+      const located = await reverseGeocodeCoordinates(position.coords.latitude, position.coords.longitude);
+      if (!located.countryCode) throw new Error('Не удалось определить страну по координатам.');
+      const location = {
+        name:located.city,
+        country:located.country || countryName(located.countryCode),
+        countryCode:located.countryCode,
+        admin1:located.admin1,
+        latitude:position.coords.latitude,
+        longitude:position.coords.longitude,
+        timezone:'auto'
+      };
+      ensureCountryOption(profileCountry, located.countryCode);
+      profileCountry.value = located.countryCode;
+      profileCity.value = located.city;
+      profileCity.disabled = false;
+      selectedLocation = location;
+      await persistProfileLocation(location);
+      citySearchStatus.textContent = `Сохранено: ${located.city}, ${location.country}. Погода обновлена.`;
+    } catch (error) {
+      console.error('Unable to save GPS profile location.', error);
+      citySearchStatus.textContent = error.message || 'Не удалось определить город и сохранить местоположение.';
+      profileError.textContent = 'Разрешение GPS получено, но сохранять местоположение не удалось. Проверьте интернет и повторите попытку.';
+      profileError.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  }).catch(error => {
+    citySearchStatus.textContent = geolocationErrorMessage(error);
+    button.disabled = false;
+  });
+});
+
 function openProfileDialog() {
   if (supabaseConfigReady && !supabaseClient) {
     openAuthDialog();
@@ -1094,6 +1266,24 @@ function renderWeatherForecast(data, location) {
   }).format(date).toLocaleUpperCase('ru-RU'));
   setWeatherIcon('overviewWeatherIcon', 'overviewWeatherIconCloud', code, isDay);
   setWeatherIcon('weatherPageIcon', 'weatherPageIconCloud', code, isDay);
+  setOptionalText('travelWeatherTemp', `${temperature}°C`);
+  setOptionalText('travelWeatherDescription', `${description} · ветер ${wind} км/ч`);
+  const weatherBars = document.getElementById('travelWeatherBars');
+  if (weatherBars) {
+    weatherBars.replaceChildren();
+    daily.time.slice(0, 5).forEach((day, index) => {
+      const item = document.createElement('div');
+      const bar = document.createElement('i');
+      const label = document.createElement('span');
+      const max = Math.round(daily.temperature_2m_max[index]);
+      bar.style.height = `${Math.max(20, Math.min(100, 30 + (max + 10) * 2))}%`;
+      label.textContent = index === 0
+        ? 'СЕГ'
+        : new Intl.DateTimeFormat('ru-RU', {weekday:'short'}).format(new Date(`${day}T12:00:00`)).replace('.', '').toLocaleUpperCase('ru-RU');
+      item.append(bar, label);
+      weatherBars.append(item);
+    });
+  }
   daily.time.slice(0, 5).forEach((day, index) => {
     const dayDate = new Date(`${day}T12:00:00`);
     const dayCode = Number(daily.weather_code[index]);
@@ -1162,8 +1352,127 @@ const routeForm = document.getElementById('routeForm');
 const routeOriginInput = document.getElementById('routeOrigin');
 const routeError = document.getElementById('routeError');
 const routeSubmit = document.getElementById('routeSubmit');
+const routePlaceCountInput = document.getElementById('routePlaceCount');
+const routeDurationList = document.getElementById('routeDurationList');
 let routeOriginCoordinates = null;
 let routeTopicsTouched = false;
+let latestRoutePlan = null;
+
+function renderRouteDurationInputs() {
+  if (!routeDurationList) return;
+  const count = Math.max(1, Math.min(8, Number(routePlaceCountInput?.value) || 1));
+  routeDurationList.replaceChildren();
+  const legend = document.createElement('legend');
+  legend.textContent = 'Время на каждое место, мин';
+  const items = document.createElement('div');
+  items.className = 'route-duration-items';
+  for (let index = 0; index < count; index += 1) {
+    const label = document.createElement('label');
+    label.htmlFor = `routeVisitDuration${index + 1}`;
+    label.append(document.createTextNode(`Место ${index + 1}`));
+    const input = document.createElement('input');
+    input.id = `routeVisitDuration${index + 1}`;
+    input.name = `visitDuration${index + 1}`;
+    input.type = 'number';
+    input.min = '5';
+    input.max = '360';
+    input.step = '5';
+    input.value = '45';
+    input.required = true;
+    input.setAttribute('aria-label', `Время посещения места ${index + 1}, минут`);
+    label.append(input);
+    items.append(label);
+  }
+  routeDurationList.append(legend, items);
+}
+routePlaceCountInput?.addEventListener('change', renderRouteDurationInputs);
+routePlaceCountInput?.addEventListener('input', renderRouteDurationInputs);
+renderRouteDurationInputs();
+
+const guestPlaceCatalog = [
+  {value:'hall', name:'Зал домбры', visitMinutes:20},
+  {value:'workshop', name:'Мастерская', visitMinutes:5},
+  {value:'gallery', name:'Фотогалерея', visitMinutes:15}
+];
+const guestTimeLimitInput = document.getElementById('guestTimeLimit');
+const guestPlaceCards = document.getElementById('guestPlaceCards');
+const guestPlanResult = document.getElementById('guestPlanResult');
+const guestPlanRecommendation = document.getElementById('guestPlanRecommendation');
+
+function getGuestPlanSelection() {
+  const selectedValues = new Set([...guestPlaceCards?.querySelectorAll('input[type="checkbox"]:checked') || []]
+    .map(input => input.value));
+  return guestPlaceCatalog.filter(place => selectedValues.has(place.value));
+}
+
+function calculateGuestPlan(places) {
+  const visitMinutes = places.reduce((total, place) => total + place.visitMinutes, 0);
+  const transferMinutes = Math.max(0, places.length - 1) * 5;
+  return {visitMinutes, transferMinutes, totalMinutes:visitMinutes + transferMinutes};
+}
+
+function renderGuestPlan() {
+  if (!guestPlanResult || !guestPlanRecommendation) return;
+  const limit = Number(guestTimeLimitInput?.value);
+  const places = getGuestPlanSelection();
+  guestPlaceCards?.querySelectorAll('.guest-place-card').forEach(card => {
+    const checkbox = card.querySelector('input');
+    card.classList.toggle('is-selected', Boolean(checkbox?.checked));
+  });
+  guestPlanRecommendation.replaceChildren();
+  guestPlanRecommendation.hidden = true;
+
+  if (!Number.isInteger(limit) || limit <= 0) {
+    guestPlanResult.textContent = 'Введите целый положительный лимит времени.';
+    return;
+  }
+  if (!places.length) {
+    guestPlanResult.textContent = 'Площадки не выбраны. Добавьте хотя бы одну площадку.';
+    return;
+  }
+
+  const current = calculateGuestPlan(places);
+  const difference = limit - current.totalMinutes;
+  const selectedText = places.map(place => `${place.name} — ${place.visitMinutes} мин`).join(' · ');
+  const resultText = difference >= 0
+    ? `Выбрано: ${selectedText}. Визиты: ${current.visitMinutes} мин. Переходы: ${current.transferMinutes} мин. Итог: ${current.totalMinutes} мин. Останется ${difference} мин.`
+    : `Выбрано: ${selectedText}. Визиты: ${current.visitMinutes} мин. Переходы: ${current.transferMinutes} мин. Итог: ${current.totalMinutes} мин. Превышение: ${Math.abs(difference)} мин.`;
+  guestPlanResult.textContent = resultText;
+
+  if (difference < 0) {
+    const candidates = places
+      .filter(place => places.length > 1)
+      .map(place => {
+        const remaining = places.filter(candidate => candidate.value !== place.value);
+        return {removed:place, places:remaining, plan:calculateGuestPlan(remaining)};
+      })
+      .filter(candidate => candidate.plan.totalMinutes <= limit && candidate.places.length >= 1)
+      .sort((left, right) => right.plan.totalMinutes - left.plan.totalMinutes);
+    const best = candidates[0];
+    if (!best) {
+      guestPlanRecommendation.textContent = 'Убрать одну площадку недостаточно, чтобы уложиться в лимит. Увеличьте лимит или уберите площадки вручную.';
+      guestPlanRecommendation.hidden = false;
+      return;
+    }
+    const afterText = best.places.map(place => place.name).join(', ');
+    guestPlanRecommendation.textContent = `Предложение: убрать «${best.removed.name}». После этого: ${best.plan.visitMinutes} мин визитов + ${best.plan.transferMinutes} мин переходов = ${best.plan.totalMinutes} мин. Останется ${limit - best.plan.totalMinutes} мин.`;
+    const confirmButton = document.createElement('button');
+    confirmButton.type = 'button';
+    confirmButton.className = 'guest-plan-confirm primary-button';
+    confirmButton.textContent = `Подтвердить вариант: ${afterText}`;
+    confirmButton.addEventListener('click', () => {
+      const checkbox = guestPlaceCards?.querySelector(`input[value="${best.removed.value}"]`);
+      if (checkbox) checkbox.checked = false;
+      renderGuestPlan();
+    });
+    guestPlanRecommendation.append(' ', confirmButton);
+    guestPlanRecommendation.hidden = false;
+  }
+}
+
+guestTimeLimitInput?.addEventListener('input', renderGuestPlan);
+guestPlaceCards?.addEventListener('change', renderGuestPlan);
+renderGuestPlan();
 
 function getRouteInterestScores() {
   const saved = supabaseUser?.user_metadata?.interests;
@@ -1210,13 +1519,15 @@ routeOriginInput?.addEventListener('input', () => {
 
 document.getElementById('routeUseLocation')?.addEventListener('click', () => {
   const locateButton = document.getElementById('routeUseLocation');
-  if (!navigator.geolocation) {
-    routeError.textContent = 'Браузер не поддерживает определение местоположения.';
+  if (!geolocationIsAvailable()) {
+    routeError.textContent = window.isSecureContext
+      ? 'Браузер не поддерживает определение местоположения.'
+      : 'GPS доступен только через HTTPS или localhost. Откройте сайт через https:// или Live Server на localhost.';
     routeError.hidden = false;
     return;
   }
   locateButton.disabled = true;
-  navigator.geolocation.getCurrentPosition(position => {
+  requestCurrentPosition({highAccuracy:true, timeout:15_000}).then(async position => {
     routeOriginCoordinates = {
       latitude:position.coords.latitude,
       longitude:position.coords.longitude
@@ -1224,17 +1535,28 @@ document.getElementById('routeUseLocation')?.addEventListener('click', () => {
     routeOriginInput.value = 'Моё местоположение';
     routeOriginInput.dataset.userEdited = 'true';
     routeError.hidden = true;
+    try {
+      const located = await reverseGeocodeCoordinates(position.coords.latitude, position.coords.longitude);
+      if (located.countryCode) {
+        await persistProfileLocation({
+          name:located.city,
+          country:located.country || countryName(located.countryCode),
+          countryCode:located.countryCode,
+          admin1:located.admin1,
+          latitude:position.coords.latitude,
+          longitude:position.coords.longitude,
+          timezone:'auto'
+        });
+      }
+    } catch (error) {
+      console.warn('Unable to save current GPS position as profile location.', error);
+    }
     locateButton.disabled = false;
-  }, error => {
-    const messages = {
-      1:'Разрешите доступ к местоположению в браузере.',
-      2:'Не удалось определить местоположение устройства.',
-      3:'Поиск местоположения занял слишком много времени.'
-    };
-    routeError.textContent = messages[error.code] || 'Не удалось определить местоположение.';
+  }).catch(error => {
+    routeError.textContent = geolocationErrorMessage(error);
     routeError.hidden = false;
     locateButton.disabled = false;
-  }, {enableHighAccuracy:true, timeout:10000, maximumAge:60000});
+  });
 });
 
 function formatRouteDuration(minutes) {
@@ -1260,6 +1582,14 @@ function formatRouteMoney(amount, currency) {
   }).format(amount);
 }
 
+function formatRouteDistance(meters) {
+  const value = Number(meters);
+  if (!Number.isFinite(value) || value <= 0) return 'расстояние не определено';
+  return value >= 1000
+    ? `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)} км`
+    : `${Math.round(value)} м`;
+}
+
 function appendRouteText(parent, tagName, text, className = '') {
   const element = document.createElement(tagName);
   element.textContent = text;
@@ -1268,12 +1598,121 @@ function appendRouteText(parent, tagName, text, className = '') {
   return element;
 }
 
+const routeHistoryStorageKey = 'egos-route-history';
+
+function getRouteHistoryOwner() {
+  if (supabaseUser?.id) return supabaseUser.id;
+  return `demo-${activeDemoAccount}`;
+}
+
+function getRouteHistory() {
+  try {
+    const all = JSON.parse(localStorage.getItem(routeHistoryStorageKey) || '{}');
+    return Array.isArray(all[getRouteHistoryOwner()]) ? all[getRouteHistoryOwner()] : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRouteHistory(history) {
+  try {
+    const all = JSON.parse(localStorage.getItem(routeHistoryStorageKey) || '{}');
+    all[getRouteHistoryOwner()] = history.slice(-200);
+    localStorage.setItem(routeHistoryStorageKey, JSON.stringify(all));
+  } catch (error) {
+    console.error('Unable to save route history.', error);
+  }
+  renderTravelAnalytics();
+}
+
+function recordPlannedRoute(plan) {
+  const history = getRouteHistory();
+  const routeId = `${Date.now()}-${plan.summary.totalMinutes}`;
+  history.push({
+    id:routeId,
+    visitedAt:new Date().toISOString(),
+    status:'planned',
+    origin:plan.origin.label,
+    budget:plan.summary.budget,
+    currency:plan.summary.currency,
+    totalMinutes:plan.summary.totalMinutes,
+    totalMeters:plan.summary.totalMeters,
+    places:plan.places.map(place => ({
+      name:place.name,
+      address:place.address,
+      topic:place.topic,
+      estimatedCost:place.estimatedCost,
+      visited:false
+    }))
+  });
+  saveRouteHistory(history);
+  return routeId;
+}
+
 function renderRoutePlan(plan) {
   const result = document.getElementById('routeResult');
   const empty = document.getElementById('routeEmpty');
+  latestRoutePlan = plan;
   result.replaceChildren();
   empty.hidden = true;
   result.hidden = false;
+  const routeId = recordPlannedRoute(plan);
+
+  if (plan.routeGeometry && window.L) {
+    const mapElement = document.createElement('div');
+    mapElement.id = 'routeMap';
+    mapElement.className = 'route-map';
+    mapElement.setAttribute('aria-label', 'Интерактивная карта маршрута');
+    result.append(mapElement);
+    window.requestAnimationFrame(() => {
+      const points = Array.isArray(plan.routeGeometry)
+        ? plan.routeGeometry.filter(point =>
+          Number.isFinite(point?.latitude) && Number.isFinite(point?.longitude))
+        : [];
+      const boundsPoints = points.map(point => [point.latitude, point.longitude]);
+      const map = window.L.map(mapElement, {scrollWheelZoom:false}).setView(
+        plan.origin?.coordinates
+          ? [plan.origin.coordinates.latitude, plan.origin.coordinates.longitude]
+          : boundsPoints[0] || [51.128,71.430],
+        12
+      );
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom:19,
+        attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+      }).addTo(map);
+      if (boundsPoints.length) {
+        window.L.polyline(boundsPoints, {color:'#416b3d',weight:4,opacity:.85}).addTo(map);
+        map.fitBounds(boundsPoints, {padding:[24,24]});
+      }
+      if (plan.origin?.coordinates) {
+        window.L.marker([plan.origin.coordinates.latitude, plan.origin.coordinates.longitude])
+          .addTo(map)
+          .bindPopup('<strong>Старт и возврат</strong>');
+      }
+      plan.places.forEach((place, index) => {
+        if (!place.coordinates) return;
+        const popup = [
+          `<strong>${index + 1}. ${place.name}</strong>`,
+          place.address ? `<br>${place.address}` : '',
+          `<br>${place.priceLabel}`,
+          place.openNow !== null
+            ? `<br>${place.openNow ? 'Сейчас открыто' : 'Сейчас закрыто'}`
+            : ''
+        ].join('');
+        window.L.marker([place.coordinates.latitude, place.coordinates.longitude])
+          .addTo(map)
+          .bindPopup(popup);
+      });
+    });
+  } else if (plan.mapEmbedUrl) {
+    const mapFrame = document.createElement('iframe');
+    mapFrame.className = 'route-map';
+    mapFrame.src = plan.mapEmbedUrl;
+    mapFrame.title = 'Карта маршрута';
+    mapFrame.loading = 'lazy';
+    mapFrame.setAttribute('allowfullscreen', '');
+    result.append(mapFrame);
+  }
 
   const summary = plan.summary;
   const placeSummary = plan.places.length < summary.requestedPlaceCount
@@ -1285,6 +1724,11 @@ function renderRoutePlan(plan) {
   appendRouteText(result, 'p',
     `В пути всего ${formatRouteDuration(summary.travelMinutes)} (возвращение — ${summary.returnMinutes} мин), на посещения ${formatRouteDuration(summary.visitMinutes)}. Старт: ${plan.origin.label}.`,
     'route-result-meta');
+  if (summary.totalMeters > 0) {
+    appendRouteText(result, 'p',
+      `Общее расстояние маршрута: ${formatRouteDistance(summary.totalMeters)}.`,
+      'route-result-budget');
+  }
   if (summary.unknownPriceCount === 0) {
     appendRouteText(result, 'p',
       `Ориентировочная сумма по данным Google: ${formatRouteMoney(summary.knownEstimatedCost, summary.currency)} из бюджета ${formatRouteMoney(summary.budget, summary.currency)}.`,
@@ -1304,20 +1748,71 @@ function renderRoutePlan(plan) {
   plan.places.forEach((place, index) => {
     const item = document.createElement('li');
     item.className = 'route-stop';
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.setAttribute('aria-label', `Открыть информацию о месте ${place.name}`);
     appendRouteText(item, 'span', String(index + 1).padStart(2, '0'), 'route-stop-number');
     const details = document.createElement('div');
     details.className = 'route-stop-details';
     appendRouteText(details, 'strong', place.name);
     appendRouteText(details, 'span', place.address || place.topic, 'route-stop-address');
     appendRouteText(details, 'small',
-      `${place.topic} · ${place.travelFromPreviousMinutes} мин в пути · ${place.priceLabel}`,
+      `${place.topic} · ${place.travelFromPreviousMinutes} мин · ${formatRouteDistance(place.travelFromPreviousMeters)} · ${place.priceLabel}`,
       'route-stop-meta');
+    appendRouteText(details, 'small',
+      `Время на посещение: ${place.visitDurationMinutes || 45} мин`,
+      'route-stop-hours');
+    if (place.openNow !== null) {
+      appendRouteText(details, 'small',
+        place.openNow ? 'Сейчас открыто' : 'Сейчас закрыто',
+        'route-stop-hours');
+    }
+    if (Array.isArray(place.openingHours) && place.openingHours.length) {
+      appendRouteText(details, 'small',
+        `Часы работы: ${place.openingHours.join('; ')}`,
+        'route-stop-hours');
+    }
     const link = document.createElement('a');
-    link.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${place.name} ${place.address || ''}`)}`;
+    link.href = place.googleMapsUri || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${place.name} ${place.address || ''}`)}`;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = 'Открыть на карте';
     details.append(link);
+    const visitedButton = document.createElement('button');
+    visitedButton.type = 'button';
+    visitedButton.className = 'route-visited-button';
+    visitedButton.textContent = 'Отметить посещённым';
+    visitedButton.addEventListener('click', event => {
+      event.stopPropagation();
+      const history = getRouteHistory();
+      const route = history.find(item => item.id === routeId);
+      const visitedPlace = route?.places.find(item => item.name === place.name);
+      if (!visitedPlace) return;
+      if (visitedPlace.visited) {
+        visitedPlace.visited = false;
+        visitedPlace.visitedAt = null;
+        visitedButton.textContent = 'Отметить посещённым';
+      } else {
+        visitedPlace.visited = true;
+        visitedPlace.visitedAt = new Date().toISOString();
+        visitedButton.textContent = 'Посещено ✓';
+      }
+      if (route) route.status = route.places.some(item => item.visited) ? 'partially_visited' : 'planned';
+      saveRouteHistory(history);
+    });
+    details.append(visitedButton);
+    const openPlace = () => {
+      window.open(place.googleMapsUri || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${place.name} ${place.address || ''}`)}`, '_blank', 'noopener,noreferrer');
+    };
+    item.addEventListener('click', event => {
+      if (!event.target.closest('a')) openPlace();
+    });
+    item.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openPlace();
+      }
+    });
     item.append(details);
     list.append(item);
   });
@@ -1376,12 +1871,14 @@ routeForm?.addEventListener('submit', async event => {
       text:routeOriginInput.value.trim(),
       coordinates:routeOriginCoordinates
     },
-    durationHours:Number(document.getElementById('routeDuration').value),
+    durationMinutes:Number(document.getElementById('routeDuration').value),
     placeCount:Number(document.getElementById('routePlaceCount').value),
     budget:Number(document.getElementById('routeBudget').value),
     currency:document.getElementById('routeCurrency').value,
     travelMode:document.getElementById('routeTravelMode').value,
-    visitDurationMinutes:Number(document.getElementById('routeVisitDuration').value),
+    visitDurationMinutes:[...document.querySelectorAll('#routeDurationList input')]
+      .map(input => Number(input.value))
+      .filter(Number.isFinite),
     topics
   };
   routeSubmit.disabled = true;
@@ -2172,6 +2669,58 @@ fieldWeatherLocationInput?.addEventListener('keydown', event => {
     fieldWeatherLocationInput.setAttribute('aria-expanded', 'false');
   }
 });
+
+document.getElementById('fieldUseLocation')?.addEventListener('click', () => {
+  const locateButton = document.getElementById('fieldUseLocation');
+  if (!geolocationIsAvailable()) {
+    fieldWeatherLocationStatus.textContent = window.isSecureContext
+      ? 'Браузер не поддерживает определение местоположения.'
+      : 'GPS доступен только через HTTPS или localhost. Откройте сайт через https:// или Live Server на localhost.';
+    return;
+  }
+  locateButton.disabled = true;
+  fieldWeatherLocationStatus.textContent = 'Запрашиваем разрешение на доступ к GPS…';
+  requestCurrentPosition({highAccuracy:true, timeout:15_000}).then(async position => {
+    const latitude = position.coords.latitude;
+    const longitude = position.coords.longitude;
+    fieldWeatherLocationStatus.textContent = 'GPS определён. Получаем название улицы и города…';
+    try {
+      const located = await reverseGeocodeCoordinates(latitude, longitude);
+      const city = located.city;
+      const addressLabel = located.addressLabel;
+
+      selectedFieldWeatherLocation = {
+        name:city,
+        latitude,
+        longitude,
+        timezone:'auto'
+      };
+      fieldWeatherLocationInput.value = city;
+      fieldLocationInput.value = addressLabel;
+      fieldWeatherSuggestions.replaceChildren();
+      fieldWeatherSuggestions.hidden = true;
+      fieldWeatherLocationInput.setAttribute('aria-expanded', 'false');
+      fieldWeatherLocationStatus.textContent = `Определено: ${addressLabel}.`;
+    } catch (error) {
+      console.error('Unable to reverse-geocode the field location.', error);
+      const coordinatesLabel = `Координаты: ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+      selectedFieldWeatherLocation = {
+        name:'Текущее местоположение',
+        latitude,
+        longitude,
+        timezone:'auto'
+      };
+      fieldWeatherLocationInput.value = 'Текущее местоположение';
+      fieldLocationInput.value = coordinatesLabel;
+      fieldWeatherLocationStatus.textContent = `${coordinatesLabel}. Название адреса временно определить не удалось.`;
+    } finally {
+      locateButton.disabled = false;
+    }
+  }).catch(error => {
+    fieldWeatherLocationStatus.textContent = geolocationErrorMessage(error);
+    locateButton.disabled = false;
+  });
+});
 [fieldAreaInput, fieldYieldInput, fieldPriceInput, fieldSuppliesCostInput].forEach(input => input.addEventListener('input', updateFieldRevenuePreview));
 fieldForm?.addEventListener('input', () => { fieldFormError.hidden = true; });
 document.getElementById('fieldAddButton')?.addEventListener('click', () => openFieldDialog());
@@ -2478,16 +3027,11 @@ function renderFarmOverviewStats() {
   };
   if (fieldDataState !== 'loaded') {
     const message = fieldDataState === 'error' ? 'Не удалось загрузить данные полей.' : 'Загружаем данные полей…';
-    ['overviewTotalArea', 'overviewFieldCount', 'overviewAverageYield', 'overviewExpectedHarvest',
-      'analyticsExpectedHarvest', 'analyticsAverageYield', 'analyticsYieldFieldCount', 'analyticsArea', 'analyticsChartAverageYield']
+    ['overviewTotalArea', 'overviewFieldCount', 'overviewAverageYield', 'overviewExpectedHarvest']
       .forEach(id => setText(id, '—'));
-    ['overviewAreaNote', 'overviewFieldNote', 'overviewYieldNote', 'overviewHarvestNote',
-      'analyticsHarvestNote', 'analyticsYieldNote', 'analyticsYieldFieldNote']
+    ['overviewAreaNote', 'overviewFieldNote', 'overviewYieldNote', 'overviewHarvestNote']
       .forEach(id => setText(id, message));
-    setText('analyticsFieldCount', message);
-    setText('analyticsCropCount', message);
-    renderFinancialAnalytics();
-    renderFieldCropMix();
+    renderTravelAnalytics();
     return;
   }
   const summary = getFieldSummary();
@@ -2504,20 +3048,7 @@ function renderFarmOverviewStats() {
   setText('overviewHarvestNote', summary.fieldsWithYield
     ? `Расчёт доступен для ${summary.fieldsWithYield} из ${summary.fieldCount} полей.`
     : 'Укажите урожайность, чтобы оценить объём урожая.');
-  setText('analyticsExpectedHarvest', summary.fieldsWithYield ? formatFieldNumber(summary.expectedHarvest) : '—');
-  setText('analyticsHarvestNote', summary.fieldsWithYield
-    ? `По ${summary.fieldsWithYield} из ${summary.fieldCount} полей`
-    : 'Нет данных об урожайности');
-  setText('analyticsAverageYield', summary.averageYield === null ? '—' : formatFieldNumber(summary.averageYield));
-  setText('analyticsChartAverageYield', summary.averageYield === null ? '—' : formatFieldNumber(summary.averageYield));
-  setText('analyticsYieldNote', summary.averageYield === null ? 'Нет данных об урожайности' : 'Средневзвешенная по площади');
-  setText('analyticsYieldFieldCount', String(summary.fieldsWithYield));
-  setText('analyticsYieldFieldNote', `из ${summary.fieldCount} сохранённых`);
-  setText('analyticsArea', formatFieldNumber(summary.totalArea));
-  setText('analyticsFieldCount', fieldCountLabel(summary.fieldCount));
-  setText('analyticsCropCount', `${cropCount} ${cropCount === 1 ? 'культура' : cropCount >= 2 && cropCount <= 4 ? 'культуры' : 'культур'}`);
-  renderFinancialAnalytics();
-  renderFieldCropMix();
+  renderTravelAnalytics();
 }
 
 function renderFieldCropMix() {
@@ -2966,60 +3497,129 @@ if (fieldRail) {
 loadFieldData();
 
 
-// Interactive SVG area chart: local demo series, period selector and hover tooltips.
-const yieldSvg = document.getElementById('yieldChart');
-const yieldTooltip = document.getElementById('yieldTooltip');
-const yieldLabels = document.getElementById('yieldLabels');
-const chartSets = {
-  '30': {labels:['1 ИЮН','6 ИЮН','11 ИЮН','16 ИЮН','21 ИЮН','26 ИЮН'],actual:[3.0,3.5,3.4,4.0,4.3,4.5],forecast:[3.0,3.5,3.4,4.0,4.3,4.8]},
-  '90': {labels:['АПР','МАЙ','ИЮН','ИЮЛ','АВГ','СЕН'],actual:[2.4,2.9,3.5,4.0,4.3,4.5],forecast:[2.4,2.9,3.5,4.0,4.3,4.8]},
-  season: {labels:['АПР','МАЙ','ИЮН','ИЮЛ','АВГ','СЕН'],actual:[2.1,2.8,3.3,3.8,4.2,4.4],forecast:[2.1,2.8,3.3,4.1,4.6,4.8]}
-};
-function renderYieldChart(period='season') {
-  if (!yieldSvg) return;
-  const data = chartSets[period] || chartSets.season;
-  const W=760,H=250, top=10,bottom=238, max=6;
-  const coords = values => values.map((v,i)=>({x:i*(W/(values.length-1)),y:top+(max-v)/max*(bottom-top),v}));
-  const actual=coords(data.actual), forecast=coords(data.forecast);
-  const line = pts => pts.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-  const area = `${line(actual)} L ${W} ${bottom} L 0 ${bottom} Z`;
-  const forecastPath = `${line(actual.slice(0,3))} ${forecast.slice(3).map(p=>`L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}`;
-  const markers = actual.map((p,i)=>`<circle class="chart-point actual-point" tabindex="0" role="button" aria-label="${data.labels[i]}: ${p.v.toFixed(1)} тонн на гектар" data-index="${i}" cx="${p.x}" cy="${p.y}" r="5" fill="#6f934f" stroke="#fff" stroke-width="2"/>`).join('');
-  yieldSvg.innerHTML = `<defs><linearGradient id="yieldAreaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8eaf70" stop-opacity=".34"/><stop offset="100%" stop-color="#8eaf70" stop-opacity=".015"/></linearGradient></defs><path class="yield-area" d="${area}" fill="url(#yieldAreaFill)"/><path class="yield-line" d="${line(actual)}" fill="none" stroke="#739653" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path class="yield-forecast" d="${forecastPath}" fill="none" stroke="#b4c99e" stroke-width="2.5" stroke-dasharray="5 6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>${markers}<circle class="yield-forecast-point" cx="${forecast[5].x}" cy="${forecast[5].y}" r="5" fill="#b4c99e" stroke="#fff" stroke-width="2"/>`;
-  if (yieldLabels) yieldLabels.innerHTML = data.labels.map(label=>`<span>${label}</span>`).join('');
-  yieldSvg.querySelectorAll('.chart-point').forEach(point=>{
-    const show=()=>{const i=Number(point.dataset.index);const forecastValue=data.forecast[i];yieldTooltip.innerHTML=`<b>${data.labels[i]}</b><span>Факт: ${data.actual[i].toFixed(1)} т/га<br>Прогноз: ${forecastValue.toFixed(1)} т/га</span>`;yieldTooltip.hidden=false;const x=Number(point.getAttribute('cx'))/W*100;yieldTooltip.style.left=`clamp(0px, ${x}%, calc(100% - 118px))`;};
-    point.addEventListener('pointerenter',show);point.addEventListener('focus',show);point.addEventListener('click',show);point.addEventListener('pointerleave',()=>{if(document.activeElement!==point)yieldTooltip.hidden=true;});point.addEventListener('blur',()=>yieldTooltip.hidden=true);
-  });
+// Travel history analytics.
+function renderTravelAnalytics(period='all') {
+  const history = getRouteHistory();
+  const allVisited = history.flatMap(route => route.places
+    .filter(place => place.visited)
+    .map(place => ({
+      ...place,
+      visitedAt:place.visitedAt || route.visitedAt,
+      routeCurrency:route.currency,
+      routeBudget:route.budget
+    })));
+  let visited = allVisited;
+  if (period !== 'all') {
+    const days = Number(period);
+    const from = Date.now() - days * 24 * 60 * 60 * 1000;
+    visited = allVisited.filter(place => new Date(place.visitedAt).getTime() >= from);
+  }
+  const routeCount = history.length;
+  const knownSpent = visited.reduce((sum, place) => sum + (Number(place.estimatedCost) || 0), 0);
+  const plannedBudget = history.reduce((sum, route) => sum + (Number(route.budget) || 0), 0);
+  const distanceMeters = history.reduce((sum, route) => sum + (Number(route.totalMeters) || 0), 0);
+
+  setOptionalText('travelVisitedCount', String(visited.length));
+  setOptionalText('travelVisitedNote', visited.length ? 'Отмечены в истории посещений' : 'История пока пуста');
+  setOptionalText('travelRouteCount', String(routeCount));
+  setOptionalText('travelRouteNote', routeCount ? 'Маршруты сохранены на устройстве' : 'Маршруты не сохранялись');
+  setOptionalText('travelSpentBudget', knownSpent ? formatRouteMoney(knownSpent, visited.find(place => place.routeCurrency)?.routeCurrency || 'KZT') : '—');
+  setOptionalText('travelSpentNote', 'По известным ценовым ориентирам');
+  setOptionalText('travelDistance', distanceMeters ? (distanceMeters / 1000).toFixed(distanceMeters >= 10000 ? 0 : 1) : '—');
+  setOptionalText('travelDistanceNote', 'По сохранённым маршрутам');
+  setOptionalText('travelPlannedBudget', plannedBudget ? formatRouteMoney(plannedBudget, history.find(route => route.currency)?.currency || 'KZT') : '—');
+  setOptionalText('travelKnownSpent', knownSpent ? formatRouteMoney(knownSpent, visited.find(place => place.routeCurrency)?.routeCurrency || 'KZT') : '—');
+  setOptionalText('travelBudgetNote', visited.length ? `Известные расходы по ${visited.length} посещённым местам` : 'Отмечайте посещённые места для расчёта');
+
+  const svg = document.getElementById('travelChart');
+  const labels = document.getElementById('travelLabels');
+  const tooltip = document.getElementById('travelTooltip');
+  if (svg) {
+    const buckets = new Map();
+    visited.forEach(place => {
+      const date = new Date(place.visitedAt);
+      const key = period === 'all'
+        ? `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`
+        : date.toLocaleDateString('ru-RU', {day:'2-digit', month:'2-digit'});
+      buckets.set(key, (buckets.get(key) || 0) + 1);
+    });
+    const entries = [...buckets.entries()].slice(-6);
+    if (!entries.length) {
+      svg.innerHTML = '<text x="380" y="125" text-anchor="middle" fill="#8f9a89" font-size="14">Посещённые места появятся здесь</text>';
+      if (labels) labels.innerHTML = '<span>Нет данных</span>';
+      if (tooltip) tooltip.hidden = true;
+    } else {
+      const W=760,H=250,top=10,bottom=238;
+      const max=Math.max(2,...entries.map(([,count])=>count));
+      const coords=entries.map(([label,count],index)=>({
+        x:index*(W/(entries.length-1||1)),
+        y:top+(max-count)/max*(bottom-top),
+        label,count
+      }));
+      const line=coords.map((point,index)=>`${index?'L':'M'} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ');
+      const area=`${line} L ${W} ${bottom} L 0 ${bottom} Z`;
+      svg.innerHTML=`<defs><linearGradient id="travelAreaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8eaf70" stop-opacity=".34"/><stop offset="100%" stop-color="#8eaf70" stop-opacity=".015"/></linearGradient></defs><path d="${area}" fill="url(#travelAreaFill)"/><path d="${line}" fill="none" stroke="#739653" stroke-width="3"/>${coords.map((point,index)=>`<circle class="chart-point" data-index="${index}" tabindex="0" role="button" aria-label="${point.label}: ${point.count} мест" cx="${point.x}" cy="${point.y}" r="5" fill="#6f934f" stroke="#fff" stroke-width="2"/>`).join('')}`;
+      if (labels) labels.innerHTML=entries.map(([label])=>`<span>${label}</span>`).join('');
+      setOptionalText('travelChartMax', String(max));
+      svg.querySelectorAll('.chart-point').forEach(point=>{
+        const show=()=>{const index=Number(point.dataset.index);const item=coords[index];if(tooltip){tooltip.innerHTML=`<b>${item.label}</b><span>Посещено мест: ${item.count}</span>`;tooltip.hidden=false;}};
+        point.addEventListener('pointerenter',show);point.addEventListener('focus',show);point.addEventListener('click',show);point.addEventListener('pointerleave',()=>{if(document.activeElement!==point&&tooltip)tooltip.hidden=true;});point.addEventListener('blur',()=>{if(tooltip)tooltip.hidden=true;});
+      });
+    }
+  }
+
+  const topicCounts = {};
+  visited.forEach(place => {topicCounts[place.topic || 'Другое']=(topicCounts[place.topic || 'Другое']||0)+1;});
+  const topics=Object.entries(topicCounts).sort((a,b)=>b[1]-a[1]).slice(0,4);
+  setOptionalText('travelTopicCount', String(visited.length));
+  const legend=document.getElementById('travelTopicLegend');
+  if(legend){legend.replaceChildren();topics.forEach(([name,count])=>{const row=document.createElement('div');row.innerHTML=`<i></i><span>${name}</span><b>${count}</b>`;legend.append(row);});if(!topics.length){const row=document.createElement('div');row.innerHTML='<i></i><span>Пока нет данных</span><b>0</b>';legend.append(row);}}
+
+  const budgetChart=document.getElementById('travelBudgetChart');
+  if (budgetChart) {
+    budgetChart.replaceChildren();
+    const routes = history.slice(-5).reverse();
+    if (!routes.length) {
+      appendRouteText(budgetChart,'p','Маршруты ещё не построены.','route-result-budget');
+    } else {
+      routes.forEach(route => {
+        const item=document.createElement('div');
+        item.className='health-breakdown';
+        appendRouteText(item,'div',
+          `${route.origin || 'Маршрут'} · ${formatRouteMoney(route.budget || 0, route.currency || 'KZT')}`,
+          'route-stop-address');
+        budgetChart.append(item);
+      });
+    }
+  }
+  setOptionalText('travelInsightText', visited.length
+    ? `Вы отметили ${visited.length} мест. Самые популярные категории: ${topics.slice(0,2).map(([name])=>name).join(', ') || 'ещё не определены'}.`
+    : 'После построения маршрута отмечайте места как посещённые для расчёта бюджета и истории.');
+  setOptionalText('travelChartCount', String(visited.length));
 }
-renderYieldChart();
-document.querySelectorAll('.period-btn').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.period-btn').forEach(item=>item.classList.toggle('active',item===btn));renderYieldChart(btn.dataset.period);}));
+
+document.querySelectorAll('.period-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.period-btn').forEach(item => item.classList.toggle('active', item === btn));
+    renderTravelAnalytics(btn.dataset.period || 'all');
+  });
+});
+renderTravelAnalytics();
 document.getElementById('exportAnalytics')?.addEventListener('click',()=>{
-  const fieldSummary=getFieldSummary();
-  const financialSummary=getFinancialSummary();
+  const history=getRouteHistory();
+  const visited=history.flatMap(route=>route.places.filter(place=>place.visited).map(place=>({...place,visitedAt:place.visitedAt||route.visitedAt,currency:route.currency||'KZT'})));
+  const knownSpent=visited.reduce((sum,place)=>sum+(Number(place.estimatedCost)||0),0);
+  const plannedBudget=history.reduce((sum,route)=>sum+(Number(route.budget)||0),0);
   const rows=[
     ['Раздел','Показатель','Значение'],
     ['Локация','Город',analyticsClimateLocation?.city || 'Не указан'],
     ['Локация','Страна',analyticsClimateLocation?.country || 'Не указана'],
-    ['Данные хозяйства','Статус','Расчёт по сохранённым полям'],
-    ['Данные хозяйства','Количество полей',fieldSummary.fieldCount],
-    ['Данные хозяйства','Площадь',`${formatFieldNumber(fieldSummary.totalArea)} га`],
-    ['Данные хозяйства','Средняя урожайность',fieldSummary.averageYield === null ? 'Нет данных' : `${formatFieldNumber(fieldSummary.averageYield)} т/га`],
-    ['Данные хозяйства','Ожидаемый объём урожая',fieldSummary.fieldsWithYield ? `${formatFieldNumber(fieldSummary.expectedHarvest)} т` : 'Нет данных'],
-    ['Финансы','Расходы на расходники',formatKzt(financialSummary.supplyExpenses)],
-    ['Финансы','Чистая прибыль',financialSummary.fieldsWithProfit.length ? formatKzt(financialSummary.netProfit) : 'Нет данных об урожайности или расходниках'],
-    ...fieldRecords.map(field=>[
-      'Поле',
-      field.name,
-      field.crop,
-      `${formatFieldNumber(field.areaHa)} га`,
-      field.yieldTPerHa === null ? 'Урожайность не указана' : `${formatFieldNumber(field.yieldTPerHa)} т/га`,
-      `Выручка: ${field.yieldTPerHa === null ? 'нет данных' : formatKzt(field.areaHa * field.yieldTPerHa * field.pricePerTonKzt)}`,
-      `Расходники: ${field.suppliesCostPerHa === null ? 'не указаны' : formatKzt(field.areaHa * field.suppliesCostPerHa)}`,
-      `Чистая прибыль: ${field.yieldTPerHa === null || field.suppliesCostPerHa === null
-        ? 'нет данных'
-        : formatKzt(field.areaHa * field.yieldTPerHa * field.pricePerTonKzt - field.areaHa * field.suppliesCostPerHa)}`
-    ])
+    ['Маршруты','Построено маршрутов',history.length],
+    ['Маршруты','Посещено мест',visited.length],
+    ['Бюджет','Запланировано',plannedBudget ? formatRouteMoney(plannedBudget,history.find(route=>route.currency)?.currency||'KZT') : 'Нет данных'],
+    ['Бюджет','Известные расходы',knownSpent ? formatRouteMoney(knownSpent,visited.find(place=>place.currency)?.currency||'KZT') : 'Нет данных'],
+    ['Посещения','Название','Тема','Адрес','Дата','Ориентир цены'],
+    ...visited.map(place=>['Посещения',place.name,place.topic||'',place.address||'',place.visitedAt,place.estimatedCost===null?'Неизвестно':formatRouteMoney(place.estimatedCost,place.currency||'KZT')])
   ];
   if (analyticsClimateData) {
     rows.push(
@@ -3047,6 +3647,9 @@ const assistantConnection = document.getElementById('assistantConnection');
 const assistantHistory = [];
 let assistantRequestPending = false;
 
+if (assistantStatus) assistantStatus.textContent = 'Klinch · настройте ключ';
+if (assistantConnection) assistantConnection.innerHTML = '<i></i>Klinch через защищённый сервер';
+
 function appendAssistantMessage(role, text) {
   const message = document.createElement('div');
   message.className = `message ${role === 'user' ? 'user-message' : role === 'error' ? 'assistant-error' : 'bot-message'}`;
@@ -3068,6 +3671,71 @@ async function assistantErrorText(error) {
   return error?.message || 'Не удалось получить ответ от помощника.';
 }
 
+function applyAssistantRouteActions(actions) {
+  if (!Array.isArray(actions) || !actions.length) return;
+  let shouldRebuild = false;
+  actions.forEach(action => {
+    if (!action || typeof action !== 'object') return;
+    const value = action.value;
+    switch (action.type) {
+      case 'set_total_minutes': {
+        const input = document.getElementById('routeDuration');
+        if (input && Number.isFinite(Number(value))) input.value = String(Math.max(30, Math.min(960, Number(value))));
+        break;
+      }
+      case 'set_budget': {
+        const input = document.getElementById('routeBudget');
+        if (input && Number.isFinite(Number(value))) input.value = String(Math.max(0, Number(value)));
+        break;
+      }
+      case 'set_place_count': {
+        const input = document.getElementById('routePlaceCount');
+        if (input && Number.isFinite(Number(value))) {
+          input.value = String(Math.max(1, Math.min(8, Number(value))));
+          renderRouteDurationInputs();
+        }
+        break;
+      }
+      case 'set_visit_duration': {
+        const inputs = [...document.querySelectorAll('#routeDurationList input')];
+        const values = Array.isArray(value) ? value : inputs.map(() => value);
+        inputs.forEach((input, index) => {
+          const duration = Number(values[index]);
+          if (Number.isFinite(duration)) input.value = String(Math.max(5, Math.min(360, duration)));
+        });
+        break;
+      }
+      case 'set_travel_mode': {
+        const input = document.getElementById('routeTravelMode');
+        if (input && (value === 'WALK' || value === 'DRIVE')) input.value = value;
+        break;
+      }
+      case 'set_currency': {
+        const input = document.getElementById('routeCurrency');
+        if (input && ['KZT','USD','EUR'].includes(value)) input.value = value;
+        break;
+      }
+      case 'set_topics':
+        if (Array.isArray(value)) {
+          const allowed = new Set(['history','music','nature','travel','architecture','science']);
+          routeTopicInputs.forEach(input => {
+            input.checked = value.some(topic => typeof topic === 'string' && allowed.has(topic) && topic === input.value);
+          });
+        }
+        break;
+      case 'rebuild':
+        shouldRebuild = value !== false;
+        break;
+    }
+  });
+  if (shouldRebuild) {
+    appendAssistantMessage('assistant', 'Применяю изменения и перестраиваю маршрут…');
+    window.setTimeout(() => {
+      if (routeForm?.checkValidity()) routeForm.requestSubmit();
+    }, 250);
+  }
+}
+
 async function sendAssistantQuestion(question) {
   const message = question.trim();
   if (!message || assistantRequestPending) return;
@@ -3076,16 +3744,8 @@ async function sendAssistantQuestion(question) {
     return;
   }
   if (!supabaseUser) {
-    appendAssistantMessage('error', 'Войдите в аккаунт Supabase, чтобы безопасно передать помощнику данные своих полей.');
+    appendAssistantMessage('error', 'Войдите в аккаунт Supabase, чтобы пользоваться помощником маршрутов.');
     openAuthDialog();
-    return;
-  }
-  if (fieldDataState === 'loading') {
-    appendAssistantMessage('error', 'Подождите, пока загрузятся поля хозяйства.');
-    return;
-  }
-  if (fieldDataState === 'error') {
-    appendAssistantMessage('error', 'Не удалось загрузить поля. Проверьте подключение, затем повторите вопрос.');
     return;
   }
 
@@ -3094,33 +3754,38 @@ async function sendAssistantQuestion(question) {
   assistantSendButton.disabled = true;
   assistantInput.disabled = true;
   appendAssistantMessage('user', message);
-  assistantStatus.textContent = 'Gemini · отправляем запрос';
-  assistantConnection.textContent = 'Анализирую ваши поля…';
+  assistantStatus.textContent = 'Klinch · отправляем запрос';
+  assistantConnection.textContent = 'Анализирую параметры маршрута…';
   try {
-    const fields = fieldRecords.map(field => ({
-      id:field.id,
-      name:field.name,
-      crop:field.crop,
-      areaHa:field.areaHa,
-      location:field.location,
-      weatherLocation:field.weatherLocation,
-      latitude:field.latitude,
-      longitude:field.longitude,
-      timezone:field.timezone,
-      sowingDate:field.sowingDate,
-      harvestStart:field.harvestStart,
-      harvestEnd:field.harvestEnd,
-      equipmentCount:field.equipmentCount,
-      fuelPerHa:field.fuelPerHa,
-      yieldTPerHa:field.yieldTPerHa,
-      pricePerTonKzt:field.pricePerTonKzt,
-      suppliesCostPerHa:field.suppliesCostPerHa,
-      createdAt:field.createdAt
-    }));
     const {data, error} = await supabaseClient.functions.invoke('egos-ai-assistant', {
       body:{
         message,
-        fields,
+        fields:[],
+        route:{
+          parameters:{
+            durationMinutes:Number(document.getElementById('routeDuration')?.value),
+            placeCount:Number(document.getElementById('routePlaceCount')?.value),
+            budget:Number(document.getElementById('routeBudget')?.value),
+            currency:document.getElementById('routeCurrency')?.value,
+            travelMode:document.getElementById('routeTravelMode')?.value,
+            origin:routeOriginInput?.value?.trim(),
+            visitDurationMinutes:[...document.querySelectorAll('#routeDurationList input')]
+              .map(input => Number(input.value))
+              .filter(Number.isFinite),
+            travelBetweenPointsMinutes:Array.isArray(latestRoutePlan?.places)
+              ? latestRoutePlan.places.map(place => Number(place.travelFromPreviousMinutes) || 0)
+              : [],
+            travelBetweenPointsTotalMinutes:Array.isArray(latestRoutePlan?.places)
+              ? latestRoutePlan.places.reduce((total, place) => total + (Number(place.travelFromPreviousMinutes) || 0), 0)
+              : 0,
+            travelMinutesIncludingReturn:Number(latestRoutePlan?.summary?.travelMinutes) || 0,
+            returnMinutes:Number(latestRoutePlan?.summary?.returnMinutes) || 0,
+            visitMinutes:Number(latestRoutePlan?.summary?.visitMinutes) || 0,
+            calculatedTotalMinutes:Number(latestRoutePlan?.summary?.totalMinutes) || 0,
+            topics:routeTopicInputs.filter(input => input.checked).map(input => input.value)
+          },
+          plan:latestRoutePlan
+        },
         history:assistantHistory.slice(-8)
       }
     });
@@ -3130,12 +3795,13 @@ async function sendAssistantQuestion(question) {
     }
     assistantHistory.push({role:'user', content:message}, {role:'assistant', content:data.answer});
     appendAssistantMessage('assistant', data.answer);
-    assistantStatus.textContent = 'Gemini · подключён';
-    assistantConnection.textContent = `${fieldRecords.length} полей в контексте`;
+    applyAssistantRouteActions(Array.isArray(data.actions) ? data.actions : []);
+    assistantStatus.textContent = 'Klinch · подключён';
+    assistantConnection.textContent = latestRoutePlan ? 'Маршрут и история в контексте' : 'Помощник готов к маршруту';
   } catch (error) {
     console.error('EGOS AI request failed.', error);
     appendAssistantMessage('error', `Не удалось получить ответ: ${await assistantErrorText(error)}`);
-    assistantStatus.textContent = 'Gemini · проверьте настройки';
+    assistantStatus.textContent = 'Klinch · проверьте настройки';
     assistantConnection.textContent = 'Не удалось подключиться';
   } finally {
     assistantRequestPending = false;
